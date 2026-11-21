@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">下部辞書２．０</string>
+    <string name="a11y_label">Below Dict 2.0 – screen reader (tap-to-copy)</string>
+    <string name="a11y_desc">Lets Below Dict read Japanese text from the top or bottom screen (on-device OCR) and copy the word you tap to the clipboard. Nothing leaves the device.</string>
+</resources>

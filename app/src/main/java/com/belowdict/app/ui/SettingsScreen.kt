@@ -1,0 +1,275 @@
+package com.belowdict.app.ui
+
+import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.belowdict.app.App
+import com.belowdict.app.ai.AiEngine
+import com.belowdict.app.hw.MlKitInk
+import com.belowdict.app.reader.ScreenTextService
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen() {
+    val s = App.settings
+    val ctx = App.ctx
+    val scope = rememberCoroutineScope()
+    val filter = App.query.text.trim().lowercase()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = ListBottomPadding) {
+        item {
+            Group(L("表示", "Appearance"), filter) {
+                Label(L("プリセット", "Presets"))
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (p in StylePresets) PresetChip(p)
+                }
+                Choice(L("テーマ", "Theme"), listOf("dark" to L("ダーク", "Dark"), "black" to L("真っ黒", "AMOLED black"), "light" to L("ライト", "Light"), "system" to L("端末に合わせる", "System")), s.themeMode) { s.themeMode = it }
+                Label(L("アクセントカラー", "Accent colour"))
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Accents.forEachIndexed { i, a ->
+                        Box(
+                            Modifier.size(30.dp).clip(CircleShape).background(a.color)
+                                .border(if (s.accent == i) 3.dp else 0.dp, MaterialTheme.colorScheme.onBackground, CircleShape)
+                                .clickable { s.accent = i }
+                        )
+                    }
+                }
+                Choice(L("表示言語", "App language"), listOf("ja" to "日本語", "en" to "English", "system" to L("端末に合わせる", "System")), s.uiLanguage) { s.uiLanguage = it }
+                SliderRow(L("文字の大きさ", "Text size"), s.fontScale, 0.7f..1.6f, "${(s.fontScale * 100).roundToInt()}%") { s.fontScale = (it * 20).roundToInt() / 20f }
+                SliderRow(L("サイドパネルの幅", "Side panel width"), s.sidebarWidth.toFloat(), 56f..140f, "${s.sidebarWidth}dp") { s.sidebarWidth = it.roundToInt() }
+                Toggle(L("サイドパネルにアイコン表示", "Icons in side panel"), s.compactSidebar) { s.compactSidebar = it }
+                Toggle(L("右下のオーバーレイボタン", "Overlay button (bottom right)"), s.showOverlayButton) { s.showOverlayButton = it }
+            }
+        }
+        item {
+            Group(L("辞書", "Dictionary"), filter) {
+                Toggle(L("入力中に検索", "Search as you type"), s.searchAsYouType) { s.searchAsYouType = it }
+                Toggle(L("ふりがな表示", "Show furigana"), s.showFurigana) { s.showFurigana = it }
+                Toggle(L("ローマ字表示", "Show romaji"), s.showRomaji) { s.showRomaji = it }
+                Toggle(L("タグ表示（常用・JLPT）", "Show tags (common, JLPT)"), s.showTags) { s.showTags = it }
+                Toggle(L("人名・地名も検索", "Include names (JMnedict)"), s.includeNames) { s.includeNames = it }
+                Toggle(L("選んだ漢字を検索欄に追加（オフ＝置き換え）", "Picked kanji are appended to the search (off = replace)"), s.appendKanjiToSearch) { s.appendKanjiToSearch = it }
+                SliderRow(L("1ページの件数", "Results per page"), s.resultsPerPage.toFloat(), 10f..100f, "${s.resultsPerPage}") { s.resultsPerPage = (it / 10).roundToInt() * 10 }
+                SliderRow(L("単語ごとの例文数", "Example sentences per word"), s.sentencesPerWord.toFloat(), 0f..20f, "${s.sentencesPerWord}") { s.sentencesPerWord = it.roundToInt() }
+                SliderRow(L("検索結果の例文数", "Sentences in search results"), s.sentencesInSearch.toFloat(), 0f..30f, "${s.sentencesInSearch}") { s.sentencesInSearch = it.roundToInt() }
+            }
+        }
+        item {
+            Group(L("手書き", "Handwriting"), filter) {
+                Choice(L("認識エンジン", "Recognition engine"), listOf("builtin" to L("内蔵（書き順自由）", "Built-in (any stroke order)"), "mlkit" to "ML Kit", "both" to L("両方", "Both")), s.hwEngine) { s.hwEngine = it }
+                var mlReady by remember { mutableStateOf<Boolean?>(null) }
+                var mlBusy by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { mlReady = MlKitInk.isDownloaded() }
+                if (s.hwEngine != "builtin") Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("ML Kit 手書きモデル: ", "ML Kit handwriting model: ") + when (mlReady) { true -> "✓"; false -> L("未ダウンロード", "not downloaded"); null -> "…" },
+                        fontSize = 12.sp, color = currentExtra.dim, modifier = Modifier.weight(1f))
+                    if (mlBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else if (mlReady == false) BoxButton(L("ダウンロード", "Download"), fontSize = 12.sp) {
+                        mlBusy = true
+                        scope.launch { runCatching { MlKitInk.download() }; mlReady = MlKitInk.isDownloaded(); mlBusy = false }
+                    }
+                }
+                Toggle(L("選んだら手書きを消去", "Clear pad after picking a kanji"), s.hwAutoClear) { s.hwAutoClear = it }
+            }
+        }
+        item {
+            Group(L("画面読み", "Screen reader"), filter) {
+                val connected = ScreenTextService.connected.value
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("ユーザー補助サービス: ", "Accessibility service: ") + if (connected) "✓" else L("オフ", "off"), fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+                    BoxButton(L("設定を開く", "Open settings"), fontSize = 12.sp) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                val displays = remember { ctx.getSystemService(DisplayManager::class.java).displays.map { it.displayId to "${it.displayId}: ${it.name}" } }
+                Choice(L("上画面（読み取る画面）", "Top screen (to read)"), listOf("-1" to L("自動", "Auto")) + displays.map { it.first.toString() to it.second }, s.topDisplayId.toString()) { s.topDisplayId = it.toInt() }
+                Choice(L("読み取り方法", "Text source"), listOf("both" to L("両方", "UI text + OCR"), "ocr" to "OCR", "ui" to L("UIテキスト", "UI text only")), s.readerSource) { s.readerSource = it }
+                SliderRow(L("自動更新の間隔", "Auto refresh interval"), s.readerInterval.toFloat(), 1f..15f, "${s.readerInterval}s") { s.readerInterval = it.roundToInt() }
+                Toggle(L("タップでコピー（画面読みタブ選択中）", "Tap to copy (while Screen tab is selected)"), s.tapToCopy) { s.tapToCopy = it }
+                Choice(L("コピーする範囲", "What to copy"), listOf("word" to L("単語", "Word"), "line" to L("行", "Whole line")), s.tapCopyMode) { s.tapCopyMode = it }
+                Toggle(L("オーバーレイ中は下画面でもタップでコピー", "Also tap-to-copy on the bottom screen in overlay mode"), s.tapOnBottomInOverlay) { s.tapOnBottomInOverlay = it }
+                Toggle(L("タップをゲームにも渡す", "Pass taps through to the game"), s.tapPassThrough) { s.tapPassThrough = it }
+                Toggle(L("意味のポップアップ表示", "Show meaning popup"), s.tapPopup) { s.tapPopup = it }
+                Toggle(L("コピーした単語を検索欄に入れる", "Put copied word in the search bar"), s.tapAddToSearch) { s.tapAddToSearch = it }
+            }
+        }
+        item {
+            Group(L("翻訳", "Translator"), filter) {
+                Choice(L("翻訳エンジン", "Engine"), listOf("mlkit" to "ML Kit", "ai" to L("AIモデル", "AI model")), s.translatorEngine) { s.translatorEngine = it }
+                val st = App.translateState
+                LaunchedEffect(Unit) { st.checkModels() }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("ML Kit 翻訳モデル（日・英）: ", "ML Kit models (ja/en): ") + when (st.modelsReady) { true -> "✓"; false -> L("未ダウンロード", "not downloaded"); null -> "…" },
+                        fontSize = 12.sp, color = currentExtra.dim, modifier = Modifier.weight(1f))
+                    if (st.downloading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else if (st.modelsReady == false) BoxButton(L("ダウンロード", "Download"), fontSize = 12.sp) { st.download() }
+                }
+            }
+        }
+        item {
+            Group(L("オーバーレイ", "Overlay"), filter) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("他のアプリの上に表示: ", "Display over other apps: ") + if (Settings.canDrawOverlays(ctx)) "✓" else L("未許可", "not allowed"),
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+                    BoxButton(L("許可", "Allow"), fontSize = 12.sp) {
+                        ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+                SliderRow(L("ボタンの大きさ", "Bubble size"), s.bubbleSize.toFloat(), 36f..90f, "${s.bubbleSize}dp") { s.bubbleSize = it.roundToInt() }
+                SliderRow(L("ボタンの不透明度", "Bubble opacity"), s.bubbleOpacity, 0.2f..1f, "${(s.bubbleOpacity * 100).roundToInt()}%") { s.bubbleOpacity = it }
+                SliderRow(L("パネルの大きさ", "Panel size"), s.overlayPanelScale, 0.5f..1f, "${(s.overlayPanelScale * 100).roundToInt()}%") { s.overlayPanelScale = it }
+                BoxButton(L("ボタン位置をリセット", "Reset bubble position"), fontSize = 12.sp) { s.bubbleX = -1; s.bubbleY = -1 }
+            }
+        }
+        item {
+            Group("AI", filter) {
+                AiModelCard(showAll = true)
+                ImportModelButton()
+                Choice(L("実行方法", "Backend"), listOf("gpu" to "GPU", "cpu" to "CPU"), s.aiBackend) { s.aiBackend = it; AiEngine.unload() }
+                Toggle(L("常に読み込んでおく（オフ＝使う時だけ）", "Keep loaded all the time (off = load only when asked)"), s.aiKeepLoaded) {
+                    s.aiKeepLoaded = it; if (it && AiEngine.isInstalled()) App.scope.launch { AiEngine.ensureLoaded() }
+                }
+                Toggle(L("辞書データで回答を補強", "Ground answers with dictionary entries"), s.aiUseDictionary) { s.aiUseDictionary = it }
+                Choice(L("回答の言語", "Answer language"), listOf("en" to "English", "ja" to "日本語"), s.aiAnswerLanguage) { s.aiAnswerLanguage = it; AiEngine.clearChat() }
+                SliderRow(L("創造性（温度）", "Creativity (temperature)"), s.aiTemperature, 0f..1.2f, "%.2f".format(s.aiTemperature)) { s.aiTemperature = (it * 20).roundToInt() / 20f }
+                Label(L("追加の指示（任意）", "Extra instructions (optional)"))
+                Box(Modifier.fillMaxWidth().border(1.dp, currentExtra.border).padding(6.dp)) {
+                    BasicTextField(s.aiSystemPrompt, { s.aiSystemPrompt = it }, textStyle = TextStyle(fontSize = 14.sp, color = MaterialTheme.colorScheme.onBackground),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary), modifier = Modifier.fillMaxWidth().height(60.dp))
+                }
+            }
+        }
+        item {
+            Group(L("履歴", "History"), filter) {
+                Toggle(L("検索履歴を保存", "Save search history"), s.historyEnabled) { s.historyEnabled = it }
+                SliderRow(L("保存する件数", "Max entries"), s.historyMax.toFloat(), 50f..5000f, "${s.historyMax}") { s.historyMax = (it / 50).roundToInt() * 50 }
+                BoxButton(LocalStrings.current.historyClear, fontSize = 12.sp) { App.history.clear(); App.showToast("✓") }
+            }
+        }
+        item {
+            Group(L("データ・ライセンス", "Data & licences"), filter) {
+                val m = App.dict?.meta ?: emptyMap()
+                Text(
+                    L("すべての検索は端末内で行われます。", "All searching happens on the device.") + "\n" +
+                        "JMdict: ${m["entries"]} · Tatoeba: ${m["sentences"]} · KANJIDIC2: ${m["kanji"]} · built ${m["built"]}\n\n" +
+                        "JMdict, JMnedict, KANJIDIC2, RADKFILE/KRADFILE © EDRDG (CC BY-SA 4.0)\n" +
+                        "Example sentences: Tatoeba project (CC BY 2.0 FR)\n" +
+                        "Stroke data: KanjiVG © Ulrich Apel (CC BY-SA 3.0)\n" +
+                        "Furigana: JmdictFurigana (Doublevil) · JLPT lists: Jonathan Waller / open-anki-jlpt-decks\n" +
+                        "Kanji metadata: davidluzgouveia/kanji-data · OCR / translation / ink: Google ML Kit (on-device)\n" +
+                        "AI: LiteRT-LM with Gemma / Qwen / TinySwallow (their own licences)",
+                    fontSize = 11.sp, color = currentExtra.dim
+                )
+            }
+        }
+    }
+}
+
+/** A preset button with a little preview: background colour + accent dot. */
+@Composable
+private fun PresetChip(p: StylePreset) {
+    val active = p.isActive()
+    val bg = when (p.themeMode) { "light" -> androidx.compose.ui.graphics.Color(0xFFEFEFEF); "black" -> androidx.compose.ui.graphics.Color.Black; else -> androidx.compose.ui.graphics.Color(0xFF1E2328) }
+    val fg = if (p.themeMode == "light") androidx.compose.ui.graphics.Color(0xFF2B2F33) else androidx.compose.ui.graphics.Color(0xFFE6EDF3)
+    val accent = Accents.getOrElse(p.accent) { Accents[0] }.color
+    Row(
+        Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(bg)
+            .border(if (active) 2.5.dp else 1.dp, if (active) accent else currentExtra.border, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+            .clickable { p.apply() }.padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(accent))
+        Spacer(Modifier.size(6.dp))
+        Text(L(p.nameJa, p.nameEn), fontSize = 13.sp, color = fg)
+    }
+}
+
+/** File picker needs an Activity; it is hidden when Settings is shown inside the overlay panel. */
+@Composable
+private fun ImportModelButton() {
+    if (androidx.activity.compose.LocalActivityResultRegistryOwner.current == null) return
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { runCatching { AiEngine.importModel(uri) }.onFailure { App.showToast(it.message ?: "import failed") } }
+    }
+    BoxButton(LocalStrings.current.aiImport + " (.litertlm)", fontSize = 12.sp) { picker.launch(arrayOf("*/*")) }
+}
+
+@Composable
+private fun Group(title: String, filter: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        SectionHeader(title)
+        Spacer(Modifier.height(4.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+    }
+}
+
+@Composable
+private fun Label(t: String) = Text(t, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Medium)
+
+@Composable
+private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+        Switch(value, onChange)
+    }
+}
+
+@Composable
+private fun Choice(label: String, options: List<Pair<String, String>>, value: String, onChange: (String) -> Unit) {
+    Column {
+        Label(label)
+        Spacer(Modifier.height(3.dp))
+        ChoiceRow(options, value, onChange)
+    }
+}
+
+@Composable
+private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, display: String, onChange: (Float) -> Unit) {
+    Column {
+        Row { Label(label); Spacer(Modifier.weight(1f)); Text(display, fontSize = 12.sp, color = currentExtra.dim) }
+        Slider(value.coerceIn(range), onChange, valueRange = range)
+    }
+}

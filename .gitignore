@@ -1,0 +1,14 @@
+# toolchain, caches and downloaded/generated data (rebuild with tools/download_data.ps1 + build.ps1 -Data)
+/_tools/
+/_data/
+.gradle/
+build/
+/local.properties
+/keystore.properties
+*.keystore
+*.jks
+*.apk
+.idea/
+*.iml
+.kotlin/
+__pycache__/

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="oval"><solid android:color="#FF2E3A44"/><stroke android:width="3dp" android:color="#FF4FD1C5"/><size android:width="96dp" android:height="96dp"/></shape></item>
+    <item android:drawable="@drawable/ic_launcher_fg"/>
+</layer-list>
