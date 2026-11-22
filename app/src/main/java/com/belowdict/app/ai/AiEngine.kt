@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,6 +68,17 @@ object AiEngine {
     var generating by mutableStateOf(false)
     var backendUsed by mutableStateOf("")
     val messages = mutableStateListOf<Msg>()
+    /** Text in the AI tab's message box (shared so other tabs can put text there). */
+    var draft by mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
+
+    /** Puts [text] in the message box (quoted, cursor after it) so the user can ask about it. */
+    fun prefill(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val s = "「$t」\n"
+        draft = androidx.compose.ui.text.input.TextFieldValue(s, androidx.compose.ui.text.TextRange(s.length))
+        App.tab = com.belowdict.app.Tab.AI
+    }
 
     private var engine: Engine? = null
     private var conversation: Conversation? = null
@@ -263,7 +275,17 @@ object AiEngine {
         return if (sb.isEmpty()) "" else "\n\nDictionary entries (JMdict) for words in the text, use them for accuracy:\n$sb"
     }
 
-    private fun buildPrompt(mode: Mode, text: String): String {
+    /** Response length setting -> (instruction for the model, hard character cap or null). */
+    private fun lengthLimit(): Pair<String, Int?> = when (App.settings.aiAnswerLength) {
+        "short" -> "\n\nKeep the whole answer short: at most about 80 words." to 700
+        "medium" -> "\n\nKeep the answer concise: at most about 200 words." to 1600
+        "long" -> "\n\nYou may answer in detail, but stay under about 500 words." to 4000
+        else -> "" to null
+    }
+
+    private fun buildPrompt(mode: Mode, text: String): String = buildPromptBody(mode, text) + lengthLimit().first
+
+    private fun buildPromptBody(mode: Mode, text: String): String {
         val hints = dictionaryHints(text)
         val noThink = if (model().id.startsWith("qwen3")) " /no_think" else ""
         return when (mode) {
@@ -294,14 +316,21 @@ object AiEngine {
                 val conv = conversation ?: withContext(Dispatchers.IO) { newConversation(e) }.also { conversation = it }
                 val prompt = buildPrompt(mode, t)
                 val sb = StringBuilder()
+                val cap = lengthLimit().second
                 conv.sendMessageAsync(prompt)
                     .catch { ex -> sb.append("\n⚠ ").append(ex.message) }
+                    // hard stop if the model ignores the length instruction
+                    .takeWhile { cap == null || clean(sb.toString()).length < cap }
                     .collect { msg ->
                         val chunk = textOf(msg)
                         if (chunk.startsWith(sb) && sb.isNotEmpty()) { sb.setLength(0) }
                         sb.append(chunk)
                         messages[idx] = Msg(false, clean(sb.toString()))
                     }
+                if (cap != null && clean(sb.toString()).length >= cap) {
+                    runCatching { conv.cancelProcess() }
+                    messages[idx] = Msg(false, clean(sb.toString()).trimEnd() + " …")
+                }
                 if (sb.isEmpty()) messages[idx] = Msg(false, "…")
             } catch (ex: Throwable) {
                 messages[idx] = Msg(false, "⚠ ${ex.message ?: ex}")

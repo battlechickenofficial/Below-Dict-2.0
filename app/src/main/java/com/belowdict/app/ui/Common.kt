@@ -243,9 +243,18 @@ val ListBottomPadding = PaddingValues(bottom = 64.dp)
 /** Minimal Markdown (headings, **bold**, `code`, bullets) for AI answers. */
 private val MD_HEADING = Regex("""^\s{0,3}#{1,6}\s+""")
 private val MD_BULLET = Regex("""^(\s*)[*-]\s+""")
-private val MD_INLINE = Regex("""\*\*(.+?)\*\*|`([^`]+)`""")
+private val MD_INLINE = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\*([^*\s](?:[^*]*?[^*\s])?)\*""")
+/** LaTeX bits small models like to emit ($\rightarrow$ etc.). */
+private val LATEX = listOf(
+    Regex("""\$?\\(?:rightarrow|to|Rightarrow|longrightarrow)\$?""") to "→",
+    Regex("""\$?\\(?:leftarrow|Leftarrow)\$?""") to "←",
+    Regex("""\$?\\times\$?""") to "×",
+    Regex("""\$?\\approx\$?""") to "≈",
+)
 
-fun markdown(text: String, accent: Color): androidx.compose.ui.text.AnnotatedString = buildAnnotatedString {
+fun markdown(raw: String, accent: Color): androidx.compose.ui.text.AnnotatedString = buildAnnotatedString {
+    var text = raw
+    for ((re, rep) in LATEX) text = re.replace(text, rep)
     val lines = text.split('\n')
     lines.forEachIndexed { li, raw ->
         var line = raw
@@ -256,8 +265,11 @@ fun markdown(text: String, accent: Color): androidx.compose.ui.text.AnnotatedStr
         var i = 0
         for (m in MD_INLINE.findAll(line)) {
             append(line.substring(i, m.range.first))
-            if (m.groupValues[1].isNotEmpty()) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(m.groupValues[1]) }
-            else withStyle(SpanStyle(color = accent)) { append(m.groupValues[2]) }
+            when {
+                m.groupValues[1].isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(m.groupValues[1]) }
+                m.groupValues[2].isNotEmpty() -> withStyle(SpanStyle(color = accent)) { append(m.groupValues[2]) }
+                else -> withStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(m.groupValues[3]) }
+            }
             i = m.range.last + 1
         }
         append(line.substring(i))

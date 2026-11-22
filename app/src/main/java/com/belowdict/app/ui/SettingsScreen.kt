@@ -57,8 +57,22 @@ fun SettingsScreen() {
     val ctx = App.ctx
     val scope = rememberCoroutineScope()
     val filter = App.query.text.trim().lowercase()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = ListBottomPadding) {
-        item {
+    val sec = App.settingsSection
+    Column(Modifier.fillMaxSize()) {
+    // settings are split into tabs so each page stays short
+    val sections = listOf(
+        "appearance" to L("表示", "Appearance"), "dictionary" to L("辞書", "Dictionary"), "handwriting" to L("手書き", "Handwriting"),
+        "reader" to L("画面読み", "Screen reader"), "translator" to L("翻訳", "Translator"), "overlay" to L("オーバーレイ", "Overlay"),
+        "ai" to "AI", "history" to L("履歴", "History"), "about" to L("情報", "About"),
+    )
+    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items(sections.size) { i ->
+            val (key, label) = sections[i]
+            BoxButton(label, Modifier.height(36.dp), selected = sec == key, fontSize = 14.sp) { App.settingsSection = key }
+        }
+    }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = ListBottomPadding) {
+        if (sec == "appearance") item {
             Group(L("表示", "Appearance"), filter) {
                 Label(L("プリセット", "Presets"))
                 @OptIn(ExperimentalLayoutApi::class)
@@ -84,7 +98,7 @@ fun SettingsScreen() {
                 Toggle(L("右下のオーバーレイボタン", "Overlay button (bottom right)"), s.showOverlayButton) { s.showOverlayButton = it }
             }
         }
-        item {
+        if (sec == "dictionary") item {
             Group(L("辞書", "Dictionary"), filter) {
                 Toggle(L("入力中に検索", "Search as you type"), s.searchAsYouType) { s.searchAsYouType = it }
                 Toggle(L("ふりがな表示", "Show furigana"), s.showFurigana) { s.showFurigana = it }
@@ -97,7 +111,7 @@ fun SettingsScreen() {
                 SliderRow(L("検索結果の例文数", "Sentences in search results"), s.sentencesInSearch.toFloat(), 0f..30f, "${s.sentencesInSearch}") { s.sentencesInSearch = it.roundToInt() }
             }
         }
-        item {
+        if (sec == "handwriting") item {
             Group(L("手書き", "Handwriting"), filter) {
                 Choice(L("認識エンジン", "Recognition engine"), listOf("builtin" to L("内蔵（書き順自由）", "Built-in (any stroke order)"), "mlkit" to "ML Kit", "both" to L("両方", "Both")), s.hwEngine) { s.hwEngine = it }
                 var mlReady by remember { mutableStateOf<Boolean?>(null) }
@@ -115,7 +129,7 @@ fun SettingsScreen() {
                 Toggle(L("選んだら手書きを消去", "Clear pad after picking a kanji"), s.hwAutoClear) { s.hwAutoClear = it }
             }
         }
-        item {
+        if (sec == "reader") item {
             Group(L("画面読み", "Screen reader"), filter) {
                 val connected = ScreenTextService.connected.value
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -136,7 +150,7 @@ fun SettingsScreen() {
                 Toggle(L("コピーした単語を検索欄に入れる", "Put copied word in the search bar"), s.tapAddToSearch) { s.tapAddToSearch = it }
             }
         }
-        item {
+        if (sec == "translator") item {
             Group(L("翻訳", "Translator"), filter) {
                 Choice(L("翻訳エンジン", "Engine"), listOf("mlkit" to "ML Kit", "ai" to L("AIモデル", "AI model")), s.translatorEngine) { s.translatorEngine = it }
                 val st = App.translateState
@@ -149,7 +163,7 @@ fun SettingsScreen() {
                 }
             }
         }
-        item {
+        if (sec == "overlay") item {
             Group(L("オーバーレイ", "Overlay"), filter) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(L("他のアプリの上に表示: ", "Display over other apps: ") + if (Settings.canDrawOverlays(ctx)) "✓" else L("未許可", "not allowed"),
@@ -164,7 +178,7 @@ fun SettingsScreen() {
                 BoxButton(L("ボタン位置をリセット", "Reset bubble position"), fontSize = 12.sp) { s.bubbleX = -1; s.bubbleY = -1 }
             }
         }
-        item {
+        if (sec == "ai") item {
             Group("AI", filter) {
                 AiModelCard(showAll = true)
                 ImportModelButton()
@@ -173,6 +187,10 @@ fun SettingsScreen() {
                     s.aiKeepLoaded = it; if (it && AiEngine.isInstalled()) App.scope.launch { AiEngine.ensureLoaded() }
                 }
                 Toggle(L("辞書データで回答を補強", "Ground answers with dictionary entries"), s.aiUseDictionary) { s.aiUseDictionary = it }
+                Choice(L("回答の長さ", "Response length"), listOf(
+                    "short" to L("短い（約80語）", "Short (~80 words)"), "medium" to L("普通（約200語）", "Medium (~200 words)"),
+                    "long" to L("長い（約500語）", "Long (~500 words)"), "none" to L("制限なし", "No limit")
+                ), s.aiAnswerLength) { s.aiAnswerLength = it }
                 Choice(L("回答の言語", "Answer language"), listOf("en" to "English", "ja" to "日本語"), s.aiAnswerLanguage) { s.aiAnswerLanguage = it; AiEngine.clearChat() }
                 SliderRow(L("創造性（温度）", "Creativity (temperature)"), s.aiTemperature, 0f..1.2f, "%.2f".format(s.aiTemperature)) { s.aiTemperature = (it * 20).roundToInt() / 20f }
                 Label(L("追加の指示（任意）", "Extra instructions (optional)"))
@@ -182,14 +200,14 @@ fun SettingsScreen() {
                 }
             }
         }
-        item {
+        if (sec == "history") item {
             Group(L("履歴", "History"), filter) {
                 Toggle(L("検索履歴を保存", "Save search history"), s.historyEnabled) { s.historyEnabled = it }
                 SliderRow(L("保存する件数", "Max entries"), s.historyMax.toFloat(), 50f..5000f, "${s.historyMax}") { s.historyMax = (it / 50).roundToInt() * 50 }
                 BoxButton(LocalStrings.current.historyClear, fontSize = 12.sp) { App.history.clear(); App.showToast("✓") }
             }
         }
-        item {
+        if (sec == "about") item {
             Group(L("データ・ライセンス", "Data & licences"), filter) {
                 val m = App.dict?.meta ?: emptyMap()
                 Text(
@@ -203,8 +221,15 @@ fun SettingsScreen() {
                         "AI: LiteRT-LM with Gemma / Qwen / TinySwallow (their own licences)",
                     fontSize = 11.sp, color = currentExtra.dim
                 )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "Designed and Vibed by Battle Chicken", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary, modifier = Modifier.fillMaxWidth(),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
         }
+    }
     }
 }
 

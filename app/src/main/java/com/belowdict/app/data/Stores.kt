@@ -98,6 +98,7 @@ class AppSettings(context: Context) {
     var aiBackend by Pref("aiBackend", "gpu")              // cpu | gpu
     var aiKeepLoaded by Pref("aiKeepLoaded", false)
     var aiMaxTokens by Pref("aiMaxTokens", 2048)
+    var aiAnswerLength by Pref("aiAnswerLength", "medium")   // short | medium | long | none
     var aiTemperature by Pref("aiTemperature", 0.6f)
     var aiAnswerLanguage by Pref("aiAnswerLanguage", "en")  // en | ja
     var aiUseDictionary by Pref("aiUseDictionary", true)

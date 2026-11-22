@@ -49,6 +49,7 @@ object App {
     var startupError by mutableStateOf<String?>(null)
 
     var tab by mutableStateOf(Tab.DICT)
+    var settingsSection by mutableStateOf("appearance")
     var query by mutableStateOf(TextFieldValue(""))
     var overlay by mutableStateOf(OverlayState.OFF)
     var activityVisible by mutableStateOf(false)

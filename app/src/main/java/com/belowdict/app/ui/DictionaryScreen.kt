@@ -80,7 +80,7 @@ fun DictionaryScreen() {
             // like the mock-up, the radical picker replaces the result list while it is open
             DictPanel.RADICALS -> RadicalPanel(Modifier.fillMaxWidth().weight(1f))
             DictPanel.DRAW -> {
-                HandwritingPanel(Modifier.fillMaxWidth().height(210.dp), onPick = { st.pickKanji(it) })
+                HandwritingPanel(Modifier.fillMaxWidth().height(330.dp), onPick = { st.pickKanji(it) })
                 Box(Modifier.fillMaxWidth().weight(1f)) { Results() }
             }
             DictPanel.NONE -> Box(Modifier.fillMaxWidth().weight(1f)) { Results() }
@@ -249,7 +249,7 @@ private fun EntryDetails(e: Entry) {
     // actions
     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         BoxButton(s.copy, fontSize = 12.sp) { App.copy(e.word); App.showToast("${s.copied}: ${e.word}") }
-        BoxButton("AI", fontSize = 12.sp) { App.setQueryText(e.word); App.tab = Tab.AI; AiEngine.ask(AiEngine.Mode.EXPLAIN, e.word) }
+        BoxButton("AI", fontSize = 12.sp) { AiEngine.prefill(e.word) }
         BoxButton(s.sentences, fontSize = 12.sp) { App.searchFor("${e.word} #sentences", addHistory = false) }
     }
     // example sentences (Tatoeba / Tanaka corpus, linked to this entry)
@@ -406,9 +406,14 @@ fun HandwritingPanel(modifier: Modifier, onPick: (String) -> Unit) {
             }
         }
         Spacer(Modifier.height(4.dp))
-        LazyRow(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            itemsIndexed(pad.candidates.toList()) { _, k ->
-                BoxButton(k, Modifier.size(42.dp), fontSize = 22.sp) {
+        // candidates wrap into rows and scroll vertically (about two rows visible)
+        LazyVerticalGrid(
+            GridCells.Adaptive(46.dp), Modifier.fillMaxWidth().height(100.dp),
+            contentPadding = PaddingValues(bottom = 50.dp), // so the last row can scroll clear of the overlay button
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(pad.candidates.toList()) { k ->
+                BoxButton(k, Modifier.height(46.dp), fontSize = 22.sp) {
                     onPick(k)
                     if (App.settings.hwAutoClear) pad.clear()
                 }

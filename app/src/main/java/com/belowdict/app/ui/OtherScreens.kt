@@ -73,7 +73,7 @@ fun KanjiScreen() {
             BoxButton(s.draw, Modifier.weight(1f).height(34.dp), selected = st.showPad) { st.showPad = !st.showPad }
         }
         Spacer(Modifier.height(4.dp))
-        if (st.showPad) HandwritingPanel(Modifier.fillMaxWidth().height(220.dp), onPick = { k ->
+        if (st.showPad) HandwritingPanel(Modifier.fillMaxWidth().height(340.dp), onPick = { k ->
             App.appendToQuery(k); st.openChar(k); st.current = st.current
         })
         if (st.current.size > 1) {
@@ -210,7 +210,7 @@ fun ReaderScreen() {
                 BoxButton(s.translateBtn, fontSize = 13.sp, enabled = target.isNotBlank()) {
                     App.translateState.input = target; App.tab = Tab.TRANSLATE; App.translateState.translate()
                 }
-                BoxButton("AI", fontSize = 13.sp, enabled = target.isNotBlank()) { App.tab = Tab.AI; AiEngine.ask(AiEngine.Mode.BREAKDOWN, target) }
+                BoxButton("AI", fontSize = 13.sp, enabled = target.isNotBlank()) { AiEngine.prefill(target) }
             }
         }
         // 3) words you tapped on a screen (tap-to-copy)
@@ -395,17 +395,21 @@ fun AiScreen() {
         }
 
         // chat input
-        var draft by remember { mutableStateOf("") }
-        val send = { if (draft.isNotBlank() && usable && !AiEngine.generating) { AiEngine.ask(AiEngine.Mode.ASK, draft); draft = "" } }
+        val draft = AiEngine.draft
+        val send = {
+            if (draft.text.isNotBlank() && usable && !AiEngine.generating) {
+                AiEngine.ask(AiEngine.Mode.ASK, draft.text); AiEngine.draft = androidx.compose.ui.text.input.TextFieldValue("")
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp, end = 50.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.weight(1f).heightIn(min = 40.dp, max = 110.dp).clip(RoundedCornerShape(6.dp)).background(c.surface)
                     .border(1.dp, currentExtra.border, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if (draft.isEmpty()) Text(if (usable) L("質問を入力…", "Ask a question…") else s.aiNotInstalled, color = currentExtra.dim, fontSize = 15.sp)
+                if (draft.text.isEmpty()) Text(if (usable) L("質問を入力…", "Ask a question…") else s.aiNotInstalled, color = currentExtra.dim, fontSize = 15.sp)
                 BasicTextField(
-                    draft, { draft = it }, enabled = usable,
+                    draft, { AiEngine.draft = it }, enabled = usable,
                     textStyle = TextStyle(fontSize = 15.sp, color = c.onSurface),
                     cursorBrush = SolidColor(c.secondary),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
@@ -415,7 +419,7 @@ fun AiScreen() {
             }
             Spacer(Modifier.width(4.dp))
             if (AiEngine.generating) BoxButton(s.aiStop, Modifier.height(40.dp), fontSize = 13.sp) { AiEngine.stop() }
-            else BoxButton(L("送信", "Send"), Modifier.height(40.dp), enabled = usable && draft.isNotBlank(), fontSize = 13.sp) { send() }
+            else BoxButton(L("送信", "Send"), Modifier.height(40.dp), enabled = usable && draft.text.isNotBlank(), fontSize = 13.sp) { send() }
         }
     }
 }
