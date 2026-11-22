@@ -47,6 +47,8 @@ class AppSettings(context: Context) {
     var themeMode by Pref("themeMode", "dark")            // dark | light | black | system
     var accent by Pref("accent", 0)                        // index into Accents
     var fontScale by Pref("fontScale", 1.0f)
+    /** Text size from before a sizing preset was applied (-1 = none active). */
+    var fontScaleBeforePreset by Pref("fontScaleBeforePreset", -1f)
     var uiLanguage by Pref("uiLanguageV2", "mixed")        // ja = all Japanese | mixed = English UI, Japanese side panel + search bar | en = all English
     var sidebarWidth by Pref("sidebarWidth", 96)           // dp
     var compactSidebar by Pref("compactSidebar", false)

@@ -49,7 +49,19 @@ fun StylePreset.isActive(): Boolean {
 
 fun StylePreset.apply() {
     val s = App.settings
-    s.themeMode = themeMode; s.accent = accent; fontScale?.let { s.fontScale = it }
+    s.themeMode = themeMode; s.accent = accent
+    if (fontScale != null) {
+        // remember the user's own size the first time a sizing preset (High readability) is applied
+        if (s.fontScaleBeforePreset < 0f) s.fontScaleBeforePreset = s.fontScale
+        s.fontScale = fontScale
+    } else if (s.fontScaleBeforePreset >= 0f) {
+        // leaving a sizing preset: go back to the size from before it
+        s.fontScale = s.fontScaleBeforePreset
+        s.fontScaleBeforePreset = -1f
+    } else if (StylePresets.any { p -> p.fontScale != null && kotlin.math.abs(p.fontScale - s.fontScale) < 0.01f }) {
+        // size still set by a sizing preset from an older version (nothing saved): back to normal
+        s.fontScale = 1.0f
+    }
 }
 
 /** Extra colours not covered by Material roles. */

@@ -92,7 +92,7 @@ fun SettingsScreen() {
                     }
                 }
                 Choice(L("表示言語", "Display language"), listOf("ja" to "すべて日本語", "mixed" to L("英語（サイドパネル・検索欄は日本語）", "English (Japanese side panel & search bar)"), "en" to "All English"), s.uiLanguage) { s.uiLanguage = it }
-                SliderRow(L("文字の大きさ", "Text size"), s.fontScale, 0.7f..1.6f, "${(s.fontScale * 100).roundToInt()}%") { s.fontScale = (it * 20).roundToInt() / 20f }
+                SliderRow(L("文字の大きさ", "Text size"), s.fontScale, 0.7f..1.6f, "${(s.fontScale * 100).roundToInt()}%") { s.fontScale = (it * 20).roundToInt() / 20f; s.fontScaleBeforePreset = -1f /* a size chosen by hand is kept */ }
                 SliderRow(L("サイドパネルの幅", "Side panel width"), s.sidebarWidth.toFloat(), 56f..140f, "${s.sidebarWidth}dp") { s.sidebarWidth = it.roundToInt() }
                 Toggle(L("サイドパネルにアイコン表示", "Icons in side panel"), s.compactSidebar) { s.compactSidebar = it }
                 Toggle(L("右下のオーバーレイボタン", "Overlay button (bottom right)"), s.showOverlayButton) { s.showOverlayButton = it }
