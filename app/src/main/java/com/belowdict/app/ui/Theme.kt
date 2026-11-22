@@ -57,10 +57,19 @@ data class Extra(val commonTag: Color, val jlptTag: Color, val wkTag: Color, val
 
 var currentExtra = Extra(Color(0xFF8BC34A), Color(0xFF5C8DBF), Color(0xFFA35FC5), Color(0xFF8A949E), Color(0xFF262C33), Color(0xFF5F7482), Color(0xFF46525C))
 
-fun isJapaneseUi(): Boolean = when (App.settings.uiLanguage) {
-    "ja" -> true
-    "en" -> false
-    else -> Locale.getDefault().language == "ja"
+fun isJapaneseUi(): Boolean = App.settings.uiLanguage == "ja"
+
+/** English UI, but the side panel tabs and the search bar stay Japanese (the default). */
+val StringsMixed: Strings = StringsEn.copy(
+    tabDict = StringsJa.tabDict, tabKanji = StringsJa.tabKanji, tabReader = StringsJa.tabReader, tabTranslate = StringsJa.tabTranslate,
+    tabHistory = StringsJa.tabHistory, tabAi = StringsJa.tabAi, tabSettings = StringsJa.tabSettings,
+    searchHint = StringsJa.searchHint, search = StringsJa.search, clear = StringsJa.clear,
+)
+
+fun currentStrings(): Strings = when (App.settings.uiLanguage) {
+    "ja" -> StringsJa
+    "en" -> StringsEn
+    else -> StringsMixed
 }
 
 @Composable
@@ -105,7 +114,7 @@ fun BelowDictTheme(content: @Composable () -> Unit) {
         commonTag = Color(0xFF6A9F2E), jlptTag = Color(0xFF3F6E9E), wkTag = Color(0xFF8A44AE), dim = Color(0xFF9AA3AA),
         panel = Color(0xFFF2F2F2), selected = Color(0xFF7A909C), border = Color(0xFF8E979E)
     )
-    val strings = if (isJapaneseUi()) StringsJa else StringsEn
+    val strings = currentStrings()
     val d = LocalDensity.current
     CompositionLocalProvider(
         LocalStrings provides strings,

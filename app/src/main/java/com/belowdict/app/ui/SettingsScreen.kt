@@ -77,7 +77,7 @@ fun SettingsScreen() {
                         )
                     }
                 }
-                Choice(L("表示言語", "App language"), listOf("ja" to "日本語", "en" to "English", "system" to L("端末に合わせる", "System")), s.uiLanguage) { s.uiLanguage = it }
+                Choice(L("表示言語", "Display language"), listOf("ja" to "すべて日本語", "mixed" to L("英語（サイドパネル・検索欄は日本語）", "English (Japanese side panel & search bar)"), "en" to "All English"), s.uiLanguage) { s.uiLanguage = it }
                 SliderRow(L("文字の大きさ", "Text size"), s.fontScale, 0.7f..1.6f, "${(s.fontScale * 100).roundToInt()}%") { s.fontScale = (it * 20).roundToInt() / 20f }
                 SliderRow(L("サイドパネルの幅", "Side panel width"), s.sidebarWidth.toFloat(), 56f..140f, "${s.sidebarWidth}dp") { s.sidebarWidth = it.roundToInt() }
                 Toggle(L("サイドパネルにアイコン表示", "Icons in side panel"), s.compactSidebar) { s.compactSidebar = it }
@@ -125,7 +125,8 @@ fun SettingsScreen() {
                 }
                 val displays = remember { ctx.getSystemService(DisplayManager::class.java).displays.map { it.displayId to "${it.displayId}: ${it.name}" } }
                 Choice(L("上画面（読み取る画面）", "Top screen (to read)"), listOf("-1" to L("自動", "Auto")) + displays.map { it.first.toString() to it.second }, s.topDisplayId.toString()) { s.topDisplayId = it.toInt() }
-                Choice(L("読み取り方法", "Text source"), listOf("both" to L("両方", "UI text + OCR"), "ocr" to "OCR", "ui" to L("UIテキスト", "UI text only")), s.readerSource) { s.readerSource = it }
+                Choice(L("読み取り方法", "Text source"), listOf("ocr" to L("OCR（画面に見える文字のみ）", "OCR (only what is visible)"), "both" to L("OCR＋UIテキスト", "OCR + UI text"), "ui" to L("UIテキストのみ", "UI text only")), s.readerSource) { s.readerSource = it }
+                Toggle(L("日本語を含む行だけ読み取る（時計・URLなどを除外）", "Only keep lines with Japanese (skip clocks, URLs …)"), s.readerJapaneseOnly) { s.readerJapaneseOnly = it }
                 SliderRow(L("自動更新の間隔", "Auto refresh interval"), s.readerInterval.toFloat(), 1f..15f, "${s.readerInterval}s") { s.readerInterval = it.roundToInt() }
                 Toggle(L("タップでコピー（画面読みタブ選択中）", "Tap to copy (while Screen tab is selected)"), s.tapToCopy) { s.tapToCopy = it }
                 Choice(L("コピーする範囲", "What to copy"), listOf("word" to L("単語", "Word"), "line" to L("行", "Whole line")), s.tapCopyMode) { s.tapCopyMode = it }

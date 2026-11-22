@@ -511,17 +511,33 @@ class Dictionary(dictFile: File, namesFile: File?) {
     // ------------------------------------------------------------------------------------------
     // Longest dictionary match at a position (used by tap-to-copy and text lookups)
     // ------------------------------------------------------------------------------------------
-    data class Match(val surface: String, val entry: Entry?, val base: String)
+    data class Match(val surface: String, val entry: Entry?, val base: String, val name: NameEntry? = null)
+
+    /** Japanese text characters a word can be made of (no punctuation / spaces / latin). */
+    private fun isWordChar(c: Char) = Kana.isKana(c) || Kana.isKanji(c) || c == 'ー' || c == '々' || Character.isSurrogate(c)
+
+    private val termCache = object : LinkedHashMap<String, List<Long>>(4096, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Long>>?) = size > 20000
+    }
+
+    private fun termIds(term: String): List<Long> {
+        synchronized(termCache) { termCache[term]?.let { return it } }
+        val ids = query("SELECT e FROM term WHERE t = ? OR n = ? LIMIT 8", listOf(term, Kana.toHiragana(term))) { it.getLong(0) }
+        synchronized(termCache) { termCache[term] = ids }
+        return ids
+    }
 
     fun longestMatch(text: String, start: Int, maxLen: Int = 14): Match? {
-        if (start !in text.indices) return null
-        val end = minOf(text.length, start + maxLen)
+        if (start !in text.indices || !isWordChar(text[start])) return null
+        // never let a word run across punctuation / spaces
+        var end = start
+        while (end < text.length && end - start < maxLen && isWordChar(text[end])) end++
         for (e in end downTo start + 1) {
             val sub = text.substring(start, e)
-            if (sub.isBlank()) continue
+            // a single word is never written half hiragana, half katakana (の+ダ is not のだ)
+            if (sub.any { Kana.isHiragana(it) } && sub.any { Kana.isKatakana(it) && it != 'ー' }) continue
             for (f in Deinflector.deinflect(sub)) {
-                val hira = Kana.toHiragana(f.term)
-                val ids = query("SELECT e FROM term WHERE t = ? OR n = ? LIMIT 8", listOf(f.term, hira)) { it.getLong(0) }
+                val ids = termIds(f.term)
                 if (ids.isEmpty()) continue
                 // kana text (に, ために, よく …) is usually a particle / kana word, not a kanji homophone (二)
                 val kanaOnly = sub.all { Kana.isKana(it) || it == 'ー' }
@@ -537,6 +553,106 @@ class Dictionary(dictFile: File, namesFile: File?) {
             }
         }
         return null
+    }
+
+    /** Longest kanji / katakana run starting at [start] that is a name in JMnedict (陽介, 足立 …). */
+    private fun nameStartingAt(text: String, start: Int, mustCover: Int = start, maxLen: Int = 8): Match? {
+        val n = names ?: return null
+        fun nameChar(c: Char) = Kana.isKanji(c) || Kana.isKatakana(c) || c == 'ー' || c == '々'
+        if (start !in text.indices || !nameChar(text[start])) return null
+        var end = start
+        while (end < text.length && end - start < maxLen && nameChar(text[end])) end++
+        for (e in end downTo maxOf(start + 2, mustCover + 1)) {
+            val sub = text.substring(start, e)
+            val id = n.rawQuery("SELECT e FROM nterm WHERE t = ? LIMIT 1", arrayOf(sub)).use { if (it.moveToFirst()) it.getLong(0) else null } ?: continue
+            val ne = n.rawQuery("SELECT json FROM name WHERE id = ?", arrayOf(id.toString())).use { c ->
+                if (!c.moveToFirst()) null else JSONObject(c.getString(0)).let { o ->
+                    fun arr(k: String) = o.optJSONArray(k)?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
+                    NameEntry(id, arr("K"), arr("R"), arr("T"), arr("G"))
+                }
+            }
+            return Match(sub, null, sub, ne)
+        }
+        return null
+    }
+
+    /**
+     * The word or expression around position [idx] (used when tapping text on screen).
+     * The tap may land in the middle of a word, so starts up to [maxBack] characters earlier are
+     * tried and the longest dictionary match that covers [idx] wins (ダミー when tapping ミ).
+     * Names (陽介) are used when they are longer than any dictionary word there.
+     */
+    fun wordAt(rawText: String, idx: Int, maxBack: Int = 6): Match? {
+        val text = Kana.normalizeOcr(rawText)
+        if (idx !in text.indices) return null
+        var best: Match? = null
+        var bestStart = idx
+        var s = idx
+        while (s > 0 && idx - s < maxBack && isWordChar(text[s - 1])) s--
+        for (start in s..idx) {
+            val m = longestMatch(text, start) ?: continue
+            if (start + m.surface.length <= idx) continue
+            val len = m.surface.length
+            val bestLen = best?.surface?.length ?: 0
+            // longer wins; on a tie prefer the one starting closer to the tap
+            if (len > bestLen || len == bestLen && start > bestStart) { best = m; bestStart = start }
+        }
+        // OCR stray dakuten (ごれ → これ)
+        if ((best?.surface?.length ?: 0) <= 1) {
+            for (k in s..idx) {
+                val p = devoice(text[k]) ?: continue
+                val fixed = text.substring(0, k) + p + text.substring(k + 1)
+                for (start in s..idx) {
+                    val m = longestMatch(fixed, start) ?: continue
+                    if (start + m.surface.length <= idx || start > k || start + m.surface.length <= k) continue
+                    if (m.surface.length > (best?.surface?.length ?: 0)) { best = m; bestStart = start }
+                }
+            }
+        }
+        for (start in s..idx) {
+            val nm = nameStartingAt(text, start, mustCover = idx) ?: continue
+            if (nm.surface.length > (best?.surface?.length ?: 0)) { best = nm; bestStart = start }
+            break
+        }
+        return best
+    }
+
+    /** が→か, ぱ→は … (null if the kana has no (han)dakuten). */
+    private fun devoice(c: Char): Char? {
+        if (!Kana.isKana(c)) return null
+        val d = java.text.Normalizer.normalize(c.toString(), java.text.Normalizer.Form.NFD)
+        return if (d.length == 2 && (d[1] == '゙' || d[1] == '゚')) d[0] else null
+    }
+
+    data class Token(val surface: String, val base: String, val entry: Entry?, val name: NameEntry?)
+
+    /** Splits Japanese text into dictionary words (greedy longest match, conjugations kept together). */
+    fun tokenize(text: String, max: Int = 300): List<Token> {
+        val out = ArrayList<Token>()
+        var i = 0
+        while (i < text.length && out.size < max) {
+            if (!isWordChar(text[i])) { i++; continue }
+            var m = longestMatch(text, i)
+            // OCR often adds a stray dakuten (これ read as ごれ): retry with the plain kana
+            val plain = devoice(text[i])
+            if (plain != null && (m == null || m.surface.length <= 1)) {
+                val alt = longestMatch(text.substring(0, i) + plain + text.substring(i + 1), i)
+                if (alt != null && alt.surface.length > (m?.surface?.length ?: 0)) m = alt
+            }
+            val nm = nameStartingAt(text, i)
+            val pick = if (nm != null && nm.surface.length > (m?.surface?.length ?: 0)) nm else m
+            if (pick != null) {
+                out.add(Token(pick.surface, pick.base, pick.entry, pick.name)); i += pick.surface.length
+            } else {
+                // unknown: keep the run of the same script together
+                val c = text[i]
+                var e = i + 1
+                while (!Kana.isHiragana(c) && e < text.length && isWordChar(text[e]) && Kana.isKanji(text[e]) == Kana.isKanji(c) && Kana.isKatakana(text[e]) == Kana.isKatakana(c)) e++
+                val sub = text.substring(i, e)
+                out.add(Token(sub, sub, null, null)); i = e
+            }
+        }
+        return out
     }
 
     fun close() { db.close(); names?.close() }

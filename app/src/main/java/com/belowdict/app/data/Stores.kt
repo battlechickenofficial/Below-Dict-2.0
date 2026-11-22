@@ -47,7 +47,7 @@ class AppSettings(context: Context) {
     var themeMode by Pref("themeMode", "dark")            // dark | light | black | system
     var accent by Pref("accent", 0)                        // index into Accents
     var fontScale by Pref("fontScale", 1.0f)
-    var uiLanguage by Pref("uiLanguage", "ja")             // ja | en | system
+    var uiLanguage by Pref("uiLanguageV2", "mixed")        // ja = all Japanese | mixed = English UI, Japanese side panel + search bar | en = all English
     var sidebarWidth by Pref("sidebarWidth", 96)           // dp
     var compactSidebar by Pref("compactSidebar", false)
     var showOverlayButton by Pref("showOverlayButton", true)
@@ -71,7 +71,8 @@ class AppSettings(context: Context) {
 
     // Screen reader
     var topDisplayId by Pref("topDisplayId", -1)           // -1 = auto (the display we're not on)
-    var readerSource by Pref("readerSource", "both")       // ocr | ui | both
+    var readerSource by Pref("readerSourceV2", "ocr")      // ocr | ui | both  (V2: default changed to OCR = only what is visible)
+    var readerJapaneseOnly by Pref("readerJapaneseOnly", true)
     var readerAutoCapture by Pref("readerAutoCapture", false)
     var readerInterval by Pref("readerInterval", 3)
     var tapToCopy by Pref("tapToCopy", true)

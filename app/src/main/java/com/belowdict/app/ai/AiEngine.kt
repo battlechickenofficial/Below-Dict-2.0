@@ -42,6 +42,10 @@ object AiEngine {
             "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm", "gemma-4-E2B-it.litertlm", 2468
         ),
         Model(
+            "gemma4-e4b", "Gemma 4 E4B", "Best quality · for 12–16 GB devices (Thor Max) · 3.5 GB · ~5 GB RAM",
+            "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm", "gemma-4-E4B-it.litertlm", 3490
+        ),
+        Model(
             "qwen3-1.7b", "Qwen3 1.7B", "Lightweight · fast · good CJK · 0.9 GB",
             "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm", "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm", 932
         ),
@@ -314,10 +318,18 @@ object AiEngine {
         if (!ensureLoaded()) throw IllegalStateException(error ?: "AI model not installed")
         val e = engine!!
         val noThink = if (model().id.startsWith("qwen3")) " /no_think" else ""
-        val prompt = if (toEnglish) "Translate the following Japanese into natural English. Output only the translation.\n\n$text$noThink"
+        val standard = if (toEnglish) com.belowdict.app.translate.Colloquial.normalize(text) else text
+        val hints = if (toEnglish) dictionaryHints(standard) + (if (standard != text) "\n\nThe same line rewritten in standard Japanese (slang resolved): 「$standard」" else "") else ""
+        val prompt = if (toEnglish)
+            "Translate this Japanese line from a video game / anime into natural English. It is usually casual spoken dialogue " +
+                "(slang like っス = です, ねぇ = ない, すげー = すごい). The text was read from the screen with OCR, so a word may be slightly " +
+                "misread (e.g. デガシリー for デリカシー); if a word doesn't exist, use the closest real word that fits. " +
+                "Keep honorifics like senpai. Output only the English translation.\n\n「$text」$hints$noThink"
         else "Translate the following into natural Japanese. Output only the translation.\n\n$text$noThink"
         return withContext(Dispatchers.IO) {
-            val conv = e.createConversation(ConversationConfig(Contents.of("You are a professional Japanese-English translator."), emptyList(), emptyList(), SamplerConfig(20, 0.9, 0.2, 0)))
+            val conv = e.createConversation(ConversationConfig(
+                Contents.of("You are an expert translator of Japanese video games and anime into English, faithful to meaning and tone."),
+                emptyList(), emptyList(), SamplerConfig(20, 0.9, 0.2, 0)))
             try { clean(textOf(conv.sendMessage(prompt))) } finally { conv.close() }
         }
     }

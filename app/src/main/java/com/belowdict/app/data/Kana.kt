@@ -39,6 +39,17 @@ object Kana {
         return sb.toString().trim().replace(Regex("\\s+"), " ")
     }
 
+    /** Fixes common OCR slips: a dash / 一 right after katakana is really the long-vowel mark ー. */
+    fun normalizeOcr(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (i in s.indices) {
+            val c = s[i]
+            val prev = sb.lastOrNull()
+            if (prev != null && (isKatakana(prev) && prev != '・') && c in "-－‐‑–—―一ｰ~〜") sb.append('ー') else sb.append(c)
+        }
+        return sb.toString()
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Romaji -> hiragana (Hepburn, Kunrei and wapuro spellings)
     // ---------------------------------------------------------------------------------------------

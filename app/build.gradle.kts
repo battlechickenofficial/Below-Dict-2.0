@@ -14,8 +14,8 @@ android {
         applicationId = "com.belowdict.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.0.0"
+        versionCode = 2
+        versionName = "2.0.1"
         // The AYN Thor is arm64. Pass -Pemulator to also include x86_64 libraries for testing on the emulator.
         ndk { abiFilters += if (project.hasProperty("emulator")) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
     }

@@ -272,6 +272,8 @@ class ReaderState {
     var status by mutableStateOf("")
     var busy by mutableStateOf(false)
     var lastCopied by mutableStateOf<String?>(null)
+    /** Captured text split into dictionary words (shown as tappable chips). */
+    var words by mutableStateOf<List<com.belowdict.app.data.Dictionary.Token>>(emptyList())
     val log = mutableStateListOf<String>()
     private var autoJob: Job? = null
 
@@ -283,6 +285,10 @@ class ReaderState {
         App.scope.launch {
             val r = runCatching { svc.readDisplay(App.topDisplayId(), App.settings.readerSource) }
             r.onSuccess { text = it; status = if (it.isBlank()) "empty" else "" }.onFailure { status = it.message ?: "error" }
+            val d = App.dict
+            val captured = text
+            words = if (d == null || captured.isBlank()) emptyList()
+            else withContext(Dispatchers.IO) { runCatching { d.tokenize(captured) }.getOrDefault(emptyList()) }
             busy = false
         }
     }
@@ -312,6 +318,8 @@ class TranslateState {
     var modelsReady by mutableStateOf<Boolean?>(null)
     var downloading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** The standard-Japanese rewrite that was sent to ML Kit (null if unchanged). */
+    var normalized by mutableStateOf<String?>(null)
     private var job: Job? = null
 
     fun checkModels() { App.scope.launch { modelsReady = LocalTranslator.modelsDownloaded() } }
@@ -339,9 +347,13 @@ class TranslateState {
         busy = true; error = null
         job = App.scope.launch {
             val toEn = jaToEn()
+            val useAi = App.settings.translatorEngine == "ai" && AiEngine.isInstalled()
+            // casual game speech (っス, ねぇ, すげー …) confuses ML Kit; rewrite it into standard Japanese first
+            val prepared = if (toEn && !useAi) com.belowdict.app.translate.Colloquial.normalize(text) else text
+            normalized = prepared.takeIf { it != text }
             val r = runCatching {
-                if (App.settings.translatorEngine == "ai" && AiEngine.isInstalled()) AiEngine.translate(text, toEn)
-                else LocalTranslator.translate(text, toEn)
+                if (useAi) AiEngine.translate(text, toEn)
+                else LocalTranslator.translate(prepared, toEn)
             }
             r.onSuccess { output = it }.onFailure { error = it.message ?: it.toString() }
             busy = false

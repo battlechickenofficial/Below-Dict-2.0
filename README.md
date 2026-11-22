@@ -28,6 +28,7 @@ A Japanese study companion for the **bottom screen of the AYN Thor**. Everything
    - ML Kit handwriting model, if you choose the ML Kit engine: 設定 → 手書き
    - AI model: AI tab or 設定 → AI. Choices:
      - **Gemma 4 E2B** (recommended, 2.5 GB, strong Japanese)
+     - **Gemma 4 E4B** (best quality, 3.5 GB, about 5 GB of RAM; fits alongside a game on the 16 GB Thor Max)
      - **Qwen3 1.7B** (0.9 GB, fast)
      - **TinySwallow 1.5B** (Japanese-tuned)
      - any other `.litertlm` file you import

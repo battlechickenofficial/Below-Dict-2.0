@@ -3,6 +3,9 @@ package com.belowdict.app.ui
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -191,20 +194,41 @@ fun ReaderScreen() {
         Spacer(Modifier.height(4.dp))
         val selected = tfv.text.substring(tfv.selection.min.coerceIn(0, tfv.text.length), tfv.selection.max.coerceIn(0, tfv.text.length))
         val target = selected.ifBlank { st.text }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            BoxButton(s.copy, fontSize = 13.sp, enabled = target.isNotBlank()) { App.copy(target); App.showToast(s.copied) }
-            BoxButton(s.readerLookup, fontSize = 13.sp, enabled = selected.isNotBlank()) { App.searchFor(selected.trim()) }
-            BoxButton(s.translateBtn, fontSize = 13.sp, enabled = target.isNotBlank()) {
-                App.translateState.input = target; App.tab = Tab.TRANSLATE; App.translateState.translate()
-            }
-            BoxButton("AI", fontSize = 13.sp, enabled = target.isNotBlank()) { App.tab = Tab.AI; AiEngine.ask(AiEngine.Mode.BREAKDOWN, target) }
-        }
-        if (st.log.isNotEmpty()) {
-            LazyRow(Modifier.fillMaxWidth().padding(top = 4.dp, end = 56.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(st.log.toList()) { w -> BoxButton(w, fontSize = 14.sp) { App.searchFor(w) } }
+        // 1) every word from the captured text — tap to look it up
+        LabeledRow(L("単語", "Words")) {
+            if (st.words.isEmpty()) Text(L("読み取った単語がここに並びます", "Words from the captured text appear here"), fontSize = 12.sp, color = currentExtra.dim)
+            else LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // conjugated words search their dictionary form (襲われて → 襲う)
+                items(st.words) { tok -> BoxButton(tok.surface, fontSize = 15.sp) { App.searchFor(if (tok.entry != null) tok.base else tok.surface) } }
             }
         }
-        Spacer(Modifier.height(48.dp))
+        // 2) actions on the whole text (or the selected part of it)
+        LabeledRow(L("操作", "Actions")) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BoxButton(s.copy, fontSize = 13.sp, enabled = target.isNotBlank()) { App.copy(target); App.showToast(s.copied) }
+                BoxButton(s.readerLookup, fontSize = 13.sp, enabled = selected.isNotBlank()) { App.searchFor(selected.trim()) }
+                BoxButton(s.translateBtn, fontSize = 13.sp, enabled = target.isNotBlank()) {
+                    App.translateState.input = target; App.tab = Tab.TRANSLATE; App.translateState.translate()
+                }
+                BoxButton("AI", fontSize = 13.sp, enabled = target.isNotBlank()) { App.tab = Tab.AI; AiEngine.ask(AiEngine.Mode.BREAKDOWN, target) }
+            }
+        }
+        // 3) words you tapped on a screen (tap-to-copy)
+        LabeledRow(L("手動選択", "Manually selected"), Modifier.padding(end = 52.dp)) {
+            if (st.log.isEmpty()) Text(L("画面の単語をタップするとここに追加されます", "Words you tap on a screen are added here"), fontSize = 12.sp, color = currentExtra.dim)
+            else LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(st.log.toList()) { w -> BoxButton(w, fontSize = 15.sp) { App.searchFor(w) } }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun LabeledRow(label: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Row(modifier.fillMaxWidth().padding(vertical = 2.dp).height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 11.sp, color = currentExtra.dim, modifier = Modifier.width(64.dp), maxLines = 2, lineHeight = 13.sp)
+        Box(Modifier.weight(1f)) { content() }
     }
 }
 
@@ -218,7 +242,7 @@ fun TranslateScreen() {
     LaunchedEffect(Unit) { st.checkModels(); AiEngine.refreshStatus() }
     Column(Modifier.fillMaxSize()) {
         ChoiceRow(
-            listOf("auto" to L("自動", "Auto"), "ja-en" to "日→英", "en-ja" to "英→日"),
+            listOf("auto" to L("自動", "Auto"), "ja-en" to L("日本語→英語", "Japanese → English"), "en-ja" to L("英語→日本語", "English → Japanese")),
             App.settings.translateDirection
         ) { App.settings.translateDirection = it }
         Spacer(Modifier.height(4.dp))
@@ -255,6 +279,7 @@ fun TranslateScreen() {
                 SelectionContainer { Text(st.output, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface) }
             }
         }
+        st.normalized?.let { Text(L("標準語に直して翻訳: ", "Translated as standard Japanese: ") + it, fontSize = 11.sp, color = currentExtra.dim, maxLines = 2) }
         st.error?.let { Text("⚠ $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
         Row(Modifier.padding(top = 4.dp, bottom = 50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             BoxButton(s.copy, fontSize = 12.sp, enabled = st.output.isNotEmpty()) { App.copy(st.output); App.showToast(s.copied) }
@@ -306,36 +331,51 @@ fun AiScreen() {
     val s = LocalStrings.current
     LaunchedEffect(Unit) { AiEngine.refreshStatus() }
     val status = AiEngine.status
+    val usable = status != AiEngine.Status.NOT_INSTALLED && status != AiEngine.Status.DOWNLOADING
+    val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
-        AiModelCard()
+        // model status: one compact line once a model is ready, the full card otherwise
+        if (status == AiEngine.Status.READY || status == AiEngine.Status.INSTALLED) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    AiEngine.model().name + " · " + (if (status == AiEngine.Status.READY) L("準備完了", "ready") + " " + AiEngine.backendUsed else L("使う時に読み込み", "loads when used")),
+                    fontSize = 12.sp, color = currentExtra.dim, modifier = Modifier.weight(1f), maxLines = 1
+                )
+                BoxButton(s.aiClearChat, fontSize = 11.sp, enabled = AiEngine.messages.isNotEmpty() && !AiEngine.generating) { AiEngine.clearChat() }
+                if (status == AiEngine.Status.READY) BoxButton(s.aiUnload, fontSize = 11.sp) { AiEngine.unload() }
+            }
+        } else AiModelCard()
         Spacer(Modifier.height(4.dp))
-        val q = App.query.text
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val ok = q.isNotBlank() && !AiEngine.generating && status != AiEngine.Status.NOT_INSTALLED && status != AiEngine.Status.DOWNLOADING
-            BoxButton(s.aiBreakdown, Modifier.weight(1f), enabled = ok, fontSize = 13.sp) { AiEngine.ask(AiEngine.Mode.BREAKDOWN, q) }
-            BoxButton(s.aiExplain, Modifier.weight(1f), enabled = ok, fontSize = 13.sp) { AiEngine.ask(AiEngine.Mode.EXPLAIN, q) }
-            BoxButton(s.aiTranslate, Modifier.weight(1f), enabled = ok, fontSize = 13.sp) { AiEngine.ask(AiEngine.Mode.TRANSLATE, q) }
-            BoxButton(s.aiAsk, Modifier.weight(0.7f), enabled = ok, fontSize = 13.sp) { AiEngine.ask(AiEngine.Mode.ASK, q) }
-        }
-        Spacer(Modifier.height(4.dp))
+
+        // conversation
         val listState = rememberLazyListState()
         LaunchedEffect(AiEngine.messages.size, AiEngine.messages.lastOrNull()?.text?.length) {
             if (AiEngine.messages.isNotEmpty()) listState.scrollToItem(AiEngine.messages.lastIndex, Int.MAX_VALUE / 2)
         }
         Panel(Modifier.fillMaxWidth().weight(1f)) {
-            if (AiEngine.messages.isEmpty()) EmptyHint(s.aiPlaceholder)
+            if (AiEngine.messages.isEmpty()) EmptyHint(L(
+                "日本語について何でも質問できます。\n例：「〜っス」ってどういう意味？ / 「ねぇな」の文法は？\n上の検索欄の文には下のボタンで文法分解・説明・翻訳もできます。",
+                "Ask anything about Japanese.\ne.g. What does 〜っス mean? / How does ねぇな work?\nThe buttons below also break down, explain or translate the search-bar text."
+            ))
             LazyColumn(Modifier.fillMaxSize().padding(6.dp), state = listState) {
                 items(AiEngine.messages.toList()) { m ->
-                    val c = MaterialTheme.colorScheme
                     Box(Modifier.fillMaxWidth().padding(vertical = 3.dp), contentAlignment = if (m.user) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Box(
-                            Modifier.clip(RoundedCornerShape(8.dp)).background(if (m.user) currentExtra.selected else c.background).padding(8.dp)
+                        Column(
+                            Modifier.fillMaxWidth(if (m.user) 0.85f else 0.97f).wrapContentWidth(if (m.user) Alignment.End else Alignment.Start)
+                                .clip(RoundedCornerShape(10.dp)).background(if (m.user) currentExtra.selected else c.background)
+                                .combinedClickableCompat(onClick = {}, onLongClick = { App.copy(m.text); App.showToast(s.copied) })
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
                         ) {
+                            val modeLabel = when (m.mode) {
+                                AiEngine.Mode.BREAKDOWN -> s.aiBreakdown; AiEngine.Mode.EXPLAIN -> s.aiExplain
+                                AiEngine.Mode.TRANSLATE -> s.aiTranslate; else -> null
+                            }
+                            if (m.user && modeLabel != null) Text(modeLabel, fontSize = 10.sp, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.7f))
                             SelectionContainer {
                                 Text(
                                     if (!m.user && m.text.isEmpty()) androidx.compose.ui.text.AnnotatedString(s.aiThinking)
-                                    else if (m.user) androidx.compose.ui.text.AnnotatedString(m.text) else markdown(m.text, c.secondary), fontSize = 15.sp,
-                                    color = if (m.user) androidx.compose.ui.graphics.Color.White else c.onSurface
+                                    else if (m.user) androidx.compose.ui.text.AnnotatedString(m.text) else markdown(m.text, c.secondary),
+                                    fontSize = 15.sp, color = if (m.user) androidx.compose.ui.graphics.Color.White else c.onSurface
                                 )
                             }
                         }
@@ -343,11 +383,39 @@ fun AiScreen() {
                 }
             }
         }
-        Row(Modifier.padding(top = 4.dp, bottom = 50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (AiEngine.generating) BoxButton(s.aiStop, fontSize = 12.sp) { AiEngine.stop() }
-            BoxButton(s.aiClearChat, fontSize = 12.sp, enabled = AiEngine.messages.isNotEmpty()) { AiEngine.clearChat() }
-            val last = AiEngine.messages.lastOrNull { !it.user }?.text
-            BoxButton(s.copy, fontSize = 12.sp, enabled = !last.isNullOrEmpty()) { App.copy(last ?: ""); App.showToast(s.copied) }
+
+        // quick actions on the search-bar text
+        val q = App.query.text
+        if (q.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val ok = usable && !AiEngine.generating
+            Text(L("検索欄:", "Search bar:"), fontSize = 10.sp, color = currentExtra.dim)
+            BoxButton(s.aiBreakdown, enabled = ok, fontSize = 12.sp) { AiEngine.ask(AiEngine.Mode.BREAKDOWN, q) }
+            BoxButton(s.aiExplain, enabled = ok, fontSize = 12.sp) { AiEngine.ask(AiEngine.Mode.EXPLAIN, q) }
+            BoxButton(s.aiTranslate, enabled = ok, fontSize = 12.sp) { AiEngine.ask(AiEngine.Mode.TRANSLATE, q) }
+        }
+
+        // chat input
+        var draft by remember { mutableStateOf("") }
+        val send = { if (draft.isNotBlank() && usable && !AiEngine.generating) { AiEngine.ask(AiEngine.Mode.ASK, draft); draft = "" } }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, end = 50.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.weight(1f).heightIn(min = 40.dp, max = 110.dp).clip(RoundedCornerShape(6.dp)).background(c.surface)
+                    .border(1.dp, currentExtra.border, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (draft.isEmpty()) Text(if (usable) L("質問を入力…", "Ask a question…") else s.aiNotInstalled, color = currentExtra.dim, fontSize = 15.sp)
+                BasicTextField(
+                    draft, { draft = it }, enabled = usable,
+                    textStyle = TextStyle(fontSize = 15.sp, color = c.onSurface),
+                    cursorBrush = SolidColor(c.secondary),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            if (AiEngine.generating) BoxButton(s.aiStop, Modifier.height(40.dp), fontSize = 13.sp) { AiEngine.stop() }
+            else BoxButton(L("送信", "Send"), Modifier.height(40.dp), enabled = usable && draft.isNotBlank(), fontSize = 13.sp) { send() }
         }
     }
 }

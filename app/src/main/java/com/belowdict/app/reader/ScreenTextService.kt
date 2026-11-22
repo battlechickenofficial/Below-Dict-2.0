@@ -124,30 +124,54 @@ class ScreenTextService : AccessibilityService() {
     fun uiText(displayId: Int): String {
         val sb = StringBuilder()
         val windows = runCatching { windowsOnAllDisplays.get(displayId) }.getOrNull() ?: return ""
+        val screen = android.graphics.Rect()
+        getSystemService(DisplayManager::class.java).getDisplay(displayId)?.let { d ->
+            val m = android.util.DisplayMetrics(); @Suppress("DEPRECATION") d.getRealMetrics(m); screen.set(0, 0, m.widthPixels, m.heightPixels)
+        }
         for (w in windows) {
+            // only the app on that screen: skip status bar / nav bar / our own overlays
+            if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = w.root ?: continue
-            if (root.packageName == packageName) continue
-            collect(root, sb, 0)
+            if (root.packageName == packageName || root.packageName == "com.android.systemui") continue
+            collect(root, sb, 0, screen)
         }
         return sb.toString().trim()
     }
 
-    private fun collect(n: AccessibilityNodeInfo, sb: StringBuilder, depth: Int) {
-        if (depth > 40) return
+    private fun collect(n: AccessibilityNodeInfo, sb: StringBuilder, depth: Int, screen: android.graphics.Rect) {
+        if (depth > 40 || !n.isVisibleToUser) return
         val t = n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() && Kana.hasJapanese(it) }
-        if (t != null && n.isVisibleToUser) sb.append(t.trim()).append('\n')
-        for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, sb, depth + 1) }
+        if (t != null) {
+            // only text that is fully on screen (not scrolled half off the top/bottom)
+            val r = android.graphics.Rect(); n.getBoundsInScreen(r)
+            if (screen.isEmpty || screen.contains(r)) sb.append(t.trim()).append('\n')
+        }
+        for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, sb, depth + 1, screen) }
     }
 
-    /** Text from a display: OCR, UI text or both (de-duplicated). */
-    suspend fun readDisplay(displayId: Int, source: String): String {
-        val parts = ArrayList<String>()
-        if (source != "ocr") uiText(displayId).takeIf { it.isNotBlank() }?.let { parts.add(it) }
-        if (source != "ui" && (source == "ocr" || parts.isEmpty() || parts.joinToString("").let { !Kana.hasJapanese(it) })) {
-            val t = ocr(displayId)
-            t?.textBlocks?.joinToString("\n") { b -> b.lines.joinToString("\n") { it.text } }?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+    /** OCR text of exactly what is drawn on the screen, top-to-bottom. */
+    suspend fun ocrText(displayId: Int): String {
+        val t = ocr(displayId) ?: return ""
+        val japaneseOnly = App.settings.readerJapaneseOnly
+        return t.textBlocks.sortedWith(compareBy({ it.boundingBox?.top ?: 0 }, { it.boundingBox?.left ?: 0 }))
+            .flatMap { b -> b.lines.map { Kana.normalizeOcr(it.text.trim()) } }
+            // skip clocks, URLs, HUD numbers … unless the user wants every line
+            .filter { it.isNotBlank() && (!japaneseOnly || Kana.hasJapanese(it)) }
+            .joinToString("\n")
+    }
+
+    /**
+     * Text currently visible on a display. "ocr" (default) reads the pixels, so it works for games,
+     * video and images; "ui" uses the app's real text; "both" combines them.
+     */
+    suspend fun readDisplay(displayId: Int, source: String): String = when (source) {
+        "ui" -> uiText(displayId)
+        "both" -> {
+            val o = ocrText(displayId)
+            val u = uiText(displayId).lines().filter { line -> line.isNotBlank() && !o.contains(line.trim()) }.joinToString("\n")
+            listOf(o, u).filter { it.isNotBlank() }.joinToString("\n")
         }
-        return parts.joinToString("\n\n")
+        else -> ocrText(displayId)
     }
 
     // ------------------------------------------------------------------------------------------
@@ -277,9 +301,13 @@ class ScreenTextService : AccessibilityService() {
             if (chars.isEmpty()) continue
             fun weight(c: String): Float {
                 val ch = c[0]
+                // relative glyph widths; most game fonts draw kana a bit narrower than kanji
                 return when {
-                    ch.code < 0x2000 -> if (ch.isWhitespace()) 0.3f else 0.55f
-                    ch in "っゃゅょッャュョぁぃぅぇぉァィゥェォ" -> 0.9f
+                    ch.code < 0x2000 -> if (ch.isWhitespace()) 0.3f else 0.6f
+                    ch in "っゃゅょッャュョぁぃぅぇぉァィゥェォ" -> 0.6f
+                    ch in "。、・「」『』（）！？…ー" -> 0.7f
+                    Kana.isHiragana(ch) -> 0.85f
+                    Kana.isKatakana(ch) -> 0.8f
                     else -> 1f
                 }
             }
@@ -312,11 +340,15 @@ class ScreenTextService : AccessibilityService() {
         var charIdx = 0
         for (i in 0 until bestIdx) charIdx += line[i].s.length
         val d = App.dict
-        val m = d?.longestMatch(lineText, charIdx)
+        val m = d?.wordAt(lineText, charIdx)
         if (m?.entry != null) {
             val e = m.entry
             val gloss = e.senses.take(2).joinToString("; ") { it.glosses.take(2).joinToString(", ") }
             return m.surface to "${e.word}【${e.reading}】\n$gloss"
+        }
+        if (m?.name != null) {
+            val n = m.name
+            return m.surface to "${m.surface}【${n.readings.take(2).joinToString("、")}】\n${n.trans.take(2).joinToString("; ")}"
         }
         // fall back to the OCR element/char run of the same script
         val c = lineText.getOrNull(charIdx) ?: return null
