@@ -83,6 +83,14 @@ class AppSettings(context: Context) {
     var tapOnBottomInOverlay by Pref("tapOnBottomInOverlay", true)
     var tapCopyMode by Pref("tapCopyMode", "word")         // word | line
     var tapAddToSearch by Pref("tapAddToSearch", true)
+    var readerTextDirection by Pref("readerTextDirection", "auto") // auto | horizontal | vertical
+    var readerVerticalReread by Pref("readerVerticalReread", true)  // re-read vertical text as horizontal rows
+
+    // Kotoba decks (kotobaweb.com custom quiz decks)
+    var kotobaDecks by Pref("kotobaDecks", "[]")          // JSON array, see KotobaDecks.kt
+    var kotobaActiveDeck by Pref("kotobaActiveDeck", "")  // deck _id new words are added to
+    var kotobaCookie by Pref("kotobaCookie", "")          // kotobaweb.com login session cookie
+    var tapDeckButton by Pref("tapDeckButton", true)      // add / remove button in the tap popup
 
     // Translator
     var translatorEngine by Pref("translatorEngine", "mlkit")  // mlkit | ai

@@ -45,7 +45,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.belowdict.app.App
+import com.belowdict.app.KotobaLoginActivity
 import com.belowdict.app.ai.AiEngine
+import com.belowdict.app.data.KotobaDeck
+import com.belowdict.app.data.KotobaDecks
 import com.belowdict.app.hw.MlKitInk
 import com.belowdict.app.reader.ScreenTextService
 import kotlinx.coroutines.launch
@@ -62,7 +65,7 @@ fun SettingsScreen() {
     // settings are split into tabs so each page stays short
     val sections = listOf(
         "appearance" to L("表示", "Appearance"), "dictionary" to L("辞書", "Dictionary"), "handwriting" to L("手書き", "Handwriting"),
-        "reader" to L("画面読み", "Screen reader"), "translator" to L("翻訳", "Translator"), "overlay" to L("オーバーレイ", "Overlay"),
+        "reader" to L("画面読み", "Screen reader"), "kotoba" to L("Kotobaデッキ", "Kotoba decks"), "translator" to L("翻訳", "Translator"), "overlay" to L("オーバーレイ", "Overlay"),
         "ai" to "AI", "history" to L("履歴", "History"), "about" to L("情報", "About"),
     )
     androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -140,6 +143,8 @@ fun SettingsScreen() {
                 val displays = remember { ctx.getSystemService(DisplayManager::class.java).displays.map { it.displayId to "${it.displayId}: ${it.name}" } }
                 Choice(L("上画面（読み取る画面）", "Top screen (to read)"), listOf("-1" to L("自動", "Auto")) + displays.map { it.first.toString() to it.second }, s.topDisplayId.toString()) { s.topDisplayId = it.toInt() }
                 Choice(L("読み取り方法", "Text source"), listOf("ocr" to L("OCR（画面に見える文字のみ）", "OCR (only what is visible)"), "both" to L("OCR＋UIテキスト", "OCR + UI text"), "ui" to L("UIテキストのみ", "UI text only")), s.readerSource) { s.readerSource = it }
+                Choice(L("文字の向き", "Text direction"), listOf("auto" to L("自動", "Auto"), "horizontal" to L("横書き", "Horizontal"), "vertical" to L("縦書き（右→左）", "Vertical (right → left)")), s.readerTextDirection) { s.readerTextDirection = it }
+                Toggle(L("縦書きを横並びにして読み直す（精度向上・少し遅い）", "Re-read vertical text as horizontal rows (more accurate, a bit slower)"), s.readerVerticalReread) { s.readerVerticalReread = it }
                 Toggle(L("日本語を含む行だけ読み取る（時計・URLなどを除外）", "Only keep lines with Japanese (skip clocks, URLs …)"), s.readerJapaneseOnly) { s.readerJapaneseOnly = it }
                 SliderRow(L("自動更新の間隔", "Auto refresh interval"), s.readerInterval.toFloat(), 1f..15f, "${s.readerInterval}s") { s.readerInterval = it.roundToInt() }
                 Toggle(L("タップでコピー（画面読みタブ選択中）", "Tap to copy (while Screen tab is selected)"), s.tapToCopy) { s.tapToCopy = it }
@@ -149,6 +154,9 @@ fun SettingsScreen() {
                 Toggle(L("意味のポップアップ表示", "Show meaning popup"), s.tapPopup) { s.tapPopup = it }
                 Toggle(L("コピーした単語を検索欄に入れる", "Put copied word in the search bar"), s.tapAddToSearch) { s.tapAddToSearch = it }
             }
+        }
+        if (sec == "kotoba") item {
+            Group(L("Kotobaデッキ", "Kotoba decks"), filter) { KotobaSettings() }
         }
         if (sec == "translator") item {
             Group(L("翻訳", "Translator"), filter) {
@@ -231,6 +239,97 @@ fun SettingsScreen() {
         }
     }
     }
+}
+
+/**
+ * KotobaWeb custom decks: sign in, add several decks (from the account or by edit link), and pick
+ * the one that the screen-reader popup's "Add" button adds words to.
+ */
+@Composable
+private fun KotobaSettings() {
+    val s = App.settings
+    val scope = rememberCoroutineScope()
+    val fg = MaterialTheme.colorScheme.onBackground
+    val signedIn = s.kotobaCookie.isNotBlank()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var accountDecks by remember { mutableStateOf<List<KotobaDeck>?>(null) }
+    var link by remember { mutableStateOf("") }
+    fun task(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true; error = null
+        scope.launch { runCatching { block() }.onFailure { error = it.message ?: it.toString() }; busy = false }
+    }
+
+    Text(
+        L("画面読みのポップアップに、選んだデッキへ単語を追加（すでにあれば削除）するボタンを表示します。カードは 問題＝単語、答え＝読み、コメント＝意味 になります。",
+            "The screen-reader popup gets a button that adds the word to the selected deck (or deletes it if it's already there). Cards are question = word, answers = reading, comment = meaning."),
+        fontSize = 12.sp, color = currentExtra.dim
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("KotobaWeb: " + if (signedIn) L("ログイン済み ✓", "signed in ✓") else L("未ログイン", "not signed in"), fontSize = 13.sp, color = fg, modifier = Modifier.weight(1f))
+        if (signedIn) BoxButton(L("ログアウト", "Sign out"), fontSize = 12.sp) { KotobaDecks.signOut(); accountDecks = null }
+        else BoxButton(L("Discordでログイン", "Sign in with Discord"), fontSize = 12.sp) {
+            App.ctx.startActivity(Intent(App.ctx, KotobaLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+    Toggle(L("追加／削除ボタンを表示（タップのポップアップと辞書）", "Add / delete button (tap popup and dictionary results)"), s.tapDeckButton) { s.tapDeckButton = it }
+
+    // ---- saved decks (radio = where new words go)
+    val decks = KotobaDecks.decks()
+    val active = KotobaDecks.activeDeck()?.id
+    Label(L("デッキ（新しい単語の追加先を選択）", "Decks (pick where new words go)"))
+    if (decks.isEmpty()) Text(L("まだデッキがありません。", "No decks yet."), fontSize = 12.sp, color = currentExtra.dim)
+    for (d in decks) {
+        val sel = d.id == active
+        Row(
+            Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                .border(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.secondary else currentExtra.border, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                .clickable { KotobaDecks.setActive(d.id) }.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.RadioButton(sel, { KotobaDecks.setActive(d.id) }, Modifier.size(24.dp))
+            Spacer(Modifier.size(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(d.name.ifBlank { d.shortName }, fontSize = 14.sp, color = fg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                if (d.shortName.isNotBlank()) Text("k!quiz ${d.shortName}", fontSize = 11.sp, color = currentExtra.dim)
+            }
+            BoxButton("✕", fontSize = 12.sp) { KotobaDecks.remove(d.id) }
+        }
+    }
+
+    // ---- add from account
+    if (signedIn) Row(verticalAlignment = Alignment.CenterVertically) {
+        BoxButton(L("自分のデッキを読み込む", "Load my decks"), fontSize = 12.sp) { task { accountDecks = KotobaDecks.fetchMyDecks() } }
+    }
+    accountDecks?.let { list ->
+        val notAdded = list.filter { a -> decks.none { it.id == a.id } }
+        if (list.isEmpty()) Text(L("このアカウントにデッキがありません。", "This account has no decks."), fontSize = 12.sp, color = currentExtra.dim)
+        else if (notAdded.isEmpty()) Text(L("すべて追加済みです。", "All your decks are added."), fontSize = 12.sp, color = currentExtra.dim)
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (a in notAdded) BoxButton("＋ " + a.name.ifBlank { a.shortName }, fontSize = 13.sp) { KotobaDecks.addDeck(a) }
+        }
+    }
+
+    // ---- add by link (e.g. a deck someone shared with an edit link)
+    Label(L("デッキのリンクかIDで追加", "Add by deck link or ID"))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).border(1.dp, currentExtra.border).padding(6.dp)) {
+            if (link.isEmpty()) Text("kotobaweb.com/dashboard/decks/…", fontSize = 13.sp, color = currentExtra.dim)
+            BasicTextField(link, { link = it }, singleLine = true, textStyle = TextStyle(fontSize = 13.sp, color = fg),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary), modifier = Modifier.fillMaxWidth())
+        }
+        Spacer(Modifier.size(6.dp))
+        val signInFirst = L("先にログインしてください。", "Sign in first.")
+        BoxButton(L("追加", "Add"), fontSize = 12.sp) {
+            if (!signedIn) { error = signInFirst; return@BoxButton }
+            val t = link
+            task { KotobaDecks.addByLink(t); link = "" }
+        }
+    }
+    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+    error?.let { Text("⚠ $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
 }
 
 /** A preset button with a little preview: background colour + accent dot. */

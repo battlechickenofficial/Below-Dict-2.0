@@ -34,7 +34,8 @@ A Japanese study companion for the **bottom screen of the AYN Thor**. Everything
      - any other `.litertlm` file you import
 
      The model is loaded only when you first ask it something. Turn on "Keep loaded" to keep it in memory all the time.
-4. If the wrong screen is read, set 設定 → 画面読み → 上画面 to the right display.
+4. **Kotoba decks (optional):** 設定 → Kotobaデッキ → *Sign in with Discord* (kotobaweb.com login), then add one or more of your [custom decks](https://kotobaweb.com/dashboard/decks) with *Load my decks* or by pasting a deck link, and tap the deck that new words should go to. After that, the screen-reader tap popup has a **＋ Add to <deck>** button, or **− Remove from <deck>** if the word is already in it. Cards are question = dictionary form, answers = reading(s), comment = meaning. Needs internet.
+5. If the wrong screen is read, set 設定 → 画面読み → 上画面 to the right display.
 
 ## Data (the same sources Jisho.org uses)
 - **JMdict:** 219,176 entries

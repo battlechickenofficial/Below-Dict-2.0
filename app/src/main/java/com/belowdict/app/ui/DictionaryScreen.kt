@@ -54,6 +54,7 @@ import com.belowdict.app.ai.AiEngine
 import com.belowdict.app.data.Entry
 import com.belowdict.app.data.Kana
 import com.belowdict.app.data.KanjiInfo
+import com.belowdict.app.data.KotobaDecks
 import com.belowdict.app.data.NameEntry
 import com.belowdict.app.data.Sentence
 import com.belowdict.app.data.WordHit
@@ -189,6 +190,7 @@ fun WordCard(hit: WordHit) {
                 FuriganaText(if (e.hasKanji) e.furiganaFor(e.word, e.reading) else listOf(com.belowdict.app.data.FuriSeg(e.word, "")), 24.sp, settings.showFurigana)
                 if (settings.showRomaji) Text(romajiOf(e.reading), fontSize = 11.sp, color = currentExtra.dim)
             }
+            DeckButton(e)
         }
         if (settings.showTags) {
             @OptIn(ExperimentalLayoutApi::class)
@@ -221,6 +223,56 @@ fun WordCard(hit: WordHit) {
         }
         if (!expanded && e.senses.size > 5) Text("+${e.senses.size - 5}…", fontSize = 11.sp, color = currentExtra.dim)
         if (expanded) EntryDetails(e)
+    }
+}
+
+/**
+ * "＋" / "−" button for the selected Kotoba deck (shown once signed in and a deck is picked).
+ * Adds the word, or deletes it if it is already in the deck; the word also goes into History.
+ */
+@Composable
+private fun DeckButton(e: Entry) {
+    val deck = if (App.settings.kotobaCookie.isNotBlank() && App.settings.tapDeckButton) KotobaDecks.activeDeck() else null
+    deck ?: return
+    val card = remember(e.id) { KotobaDecks.cardFor(e) }
+    val scope = rememberCoroutineScope()
+    var inDeck by remember(e.id, deck.id) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(e.id, deck.id) { mutableStateOf(false) }
+    var failed by remember(e.id, deck.id) { mutableStateOf(false) }
+    LaunchedEffect(e.id, deck.id, KotobaDecks.cacheVersion) {
+        runCatching { KotobaDecks.contains(deck, card.question) }.onSuccess { inDeck = it; failed = false }.onFailure { failed = true }
+    }
+    val name = deck.name.ifBlank { deck.shortName }
+    val label = when {
+        busy || (inDeck == null && !failed) -> "…"
+        failed -> "⚠"
+        inDeck == true -> "−"
+        else -> "＋"
+    }
+    val red = Color(0xFFE57373)
+    Box(
+        Modifier.padding(start = 6.dp).size(40.dp).clip(RoundedCornerShape(6.dp))
+            .background(if (inDeck == true) red.copy(alpha = 0.18f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f))
+            .border(1.dp, if (inDeck == true) red else MaterialTheme.colorScheme.secondary, RoundedCornerShape(6.dp))
+            .clickable(enabled = !busy) {
+                val state = inDeck
+                if (state == null) { // check failed: retry
+                    failed = false
+                    scope.launch { runCatching { KotobaDecks.contains(deck, card.question, fresh = true) }.onSuccess { inDeck = it }.onFailure { failed = true; App.showToast(it.message ?: "KotobaWeb error") } }
+                    return@clickable
+                }
+                busy = true
+                scope.launch {
+                    runCatching { KotobaDecks.toggle(deck, card, state) }
+                        .onSuccess { inDeck = it; App.showToast((if (it) "✓ Added to " else "✓ Removed from ") + name) }
+                        .onFailure { App.showToast("⚠ " + (it.message ?: "KotobaWeb error")) }
+                    busy = false
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        else Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (inDeck == true) red else MaterialTheme.colorScheme.secondary)
     }
 }
 

@@ -28,7 +28,9 @@ import androidx.compose.runtime.snapshotFlow
 import com.belowdict.app.App
 import com.belowdict.app.OverlayState
 import com.belowdict.app.Tab
+import com.belowdict.app.data.DeckCard
 import com.belowdict.app.data.Kana
+import com.belowdict.app.data.KotobaDecks
 import com.belowdict.app.overlay.OverlayService
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -114,11 +116,48 @@ class ScreenTextService : AccessibilityService() {
         } catch (t: Throwable) { if (cont.isActive) cont.resume(null) }
     }
 
-    suspend fun ocr(displayId: Int): Text? {
+    /**
+     * Screenshot + OCR, arranged into paragraphs in reading order (vertical columns right→left,
+     * wrapped lines joined). Vertical text is re-read as horizontal rows when enabled. If [near]
+     * is given, only the paragraph nearest to that point is re-read (faster for taps).
+     */
+    suspend fun ocrLayout(displayId: Int, rereadVertical: Boolean = App.settings.readerVerticalReread, near: Pair<Float, Float>? = null): List<Para>? {
         var bmp = screenshot(displayId)
         if (bmp == null) { delay(350); bmp = screenshot(displayId) } // screenshots are rate limited
         bmp ?: return null
-        return try { recognizer.process(InputImage.fromBitmap(bmp, 0)).await() } finally { bmp.recycle() }
+        try {
+            val t = recognizer.process(InputImage.fromBitmap(bmp, 0)).await()
+            val raw = ArrayList<RawLine>()
+            for (b in t.textBlocks) for (line in b.lines) {
+                val r = line.boundingBox ?: continue
+                raw.add(RawLine(joinElements(line.elements.map { it.text }), Box(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())))
+            }
+            var paras = OcrLayout.build(raw, App.settings.readerTextDirection)
+            if (rereadVertical && paras.any { it.vertical }) {
+                val target = if (near != null) OcrLayout.hit(paras, near.first, near.second)?.para?.takeIf { it.vertical }?.let { listOf(it) } else paras
+                if (!target.isNullOrEmpty()) {
+                    val redone = VerticalReread.reread(bmp, target, recognizer)
+                    val map = target.zip(redone).toMap()
+                    paras = OcrLayout.order(paras.map { map[it] ?: it })
+                }
+            }
+            return paras
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    /** Joins OCR elements; keeps a space only between Latin letters / digits (HP 100, Press A). */
+    private fun joinElements(parts: List<String>): String {
+        val sb = StringBuilder()
+        for (p in parts) {
+            if (sb.isNotEmpty() && p.isNotEmpty()) {
+                val a = sb.last(); val b = p.first()
+                if (a.code < 0x2000 && b.code < 0x2000 && a.isLetterOrDigit() && b.isLetterOrDigit()) sb.append(' ')
+            }
+            sb.append(p)
+        }
+        return sb.toString()
     }
 
     fun uiText(displayId: Int): String {
@@ -149,15 +188,15 @@ class ScreenTextService : AccessibilityService() {
         for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, sb, depth + 1, screen) }
     }
 
-    /** OCR text of exactly what is drawn on the screen, top-to-bottom. */
+    /**
+     * OCR text of exactly what is drawn on the screen, in reading order: horizontal text top→bottom,
+     * vertical text in columns right→left. Lines that wrap are joined into one.
+     */
     suspend fun ocrText(displayId: Int): String {
-        val t = ocr(displayId) ?: return ""
+        val paras = ocrLayout(displayId) ?: return ""
         val japaneseOnly = App.settings.readerJapaneseOnly
-        return t.textBlocks.sortedWith(compareBy({ it.boundingBox?.top ?: 0 }, { it.boundingBox?.left ?: 0 }))
-            .flatMap { b -> b.lines.map { Kana.normalizeOcr(it.text.trim()) } }
-            // skip clocks, URLs, HUD numbers … unless the user wants every line
-            .filter { it.isNotBlank() && (!japaneseOnly || Kana.hasJapanese(it)) }
-            .joinToString("\n")
+        // skip clocks, URLs, HUD numbers … unless the user wants every line
+        return OcrLayout.text(paras) { !japaneseOnly || Kana.hasJapanese(it) }.lines().joinToString("\n") { Kana.normalizeOcr(it) }
     }
 
     /**
@@ -260,16 +299,16 @@ class ScreenTextService : AccessibilityService() {
         }
         App.scope.launch {
             hidePopup()
-            val text = runCatching { ocr(displayId) }.getOrNull()
-            val hit = text?.let { findWord(it, x, y) }
+            val paras = runCatching { ocrLayout(displayId, near = x to y) }.getOrNull()
+            val hit = paras?.let { findWord(it, x, y) }
             if (hit == null) {
                 showPopup(displayId, x, y, "?", "No text found here"); passThrough(displayId, x, y); return@launch
             }
-            val (word, info) = hit
+            val (word, info, card) = hit
             App.copy(word)
             App.readerState.onCopied(word)
             if (App.settings.tapAddToSearch) App.setQueryText(word)
-            if (App.settings.tapPopup) showPopup(displayId, x, y, word, info) else hidePopup()
+            if (App.settings.tapPopup) showPopup(displayId, x, y, word, info, card) else hidePopup()
             passThrough(displayId, x, y)
         }
     }
@@ -287,68 +326,31 @@ class ScreenTextService : AccessibilityService() {
         if (!ok) restore()
     }
 
-    /** Finds the OCR character under (x, y) and expands it to the longest dictionary word. */
-    private fun findWord(t: Text, x: Float, y: Float): Pair<String, String?>? {
-        data class Sym(val s: String, val r: Rect)
-        var bestLine: List<Sym>? = null
-        var bestIdx = -1
-        var bestDist = Float.MAX_VALUE
-        for (b in t.textBlocks) for (line in b.lines) {
-            // ML Kit's per-symbol boxes for Japanese are estimates that drift by up to half a character.
-            // Japanese text is (near) monospaced, so split the line box by character width instead.
-            val r = line.boundingBox ?: continue
-            val chars = line.elements.joinToString("") { it.text }.codePoints().toArray().map { String(Character.toChars(it)) }
-            if (chars.isEmpty()) continue
-            fun weight(c: String): Float {
-                val ch = c[0]
-                // relative glyph widths; most game fonts draw kana a bit narrower than kanji
-                return when {
-                    ch.code < 0x2000 -> if (ch.isWhitespace()) 0.3f else 0.6f
-                    ch in "っゃゅょッャュョぁぃぅぇぉァィゥェォ" -> 0.6f
-                    ch in "。、・「」『』（）！？…ー" -> 0.7f
-                    Kana.isHiragana(ch) -> 0.85f
-                    Kana.isKatakana(ch) -> 0.8f
-                    else -> 1f
-                }
-            }
-            val total = chars.sumOf { weight(it).toDouble() }.toFloat()
-            val vertical = r.height() > r.width() * 1.5f && chars.size > 1
-            val syms = ArrayList<Sym>(chars.size)
-            var acc = 0f
-            for (c in chars) {
-                val w = weight(c)
-                val a = acc / total; val bnd = (acc + w) / total
-                syms.add(
-                    if (vertical) Sym(c, Rect(r.left, (r.top + r.height() * a).toInt(), r.right, (r.top + r.height() * bnd).toInt()))
-                    else Sym(c, Rect((r.left + r.width() * a).toInt(), r.top, (r.left + r.width() * bnd).toInt(), r.bottom))
-                )
-                acc += w
-            }
-            syms.forEachIndexed { i, s ->
-                val r = s.r
-                val dx = if (x < r.left) r.left - x else if (x > r.right) x - r.right else 0f
-                val dy = if (y < r.top) r.top - y else if (y > r.bottom) y - r.bottom else 0f
-                val d = dx + dy + if (dx == 0f && dy == 0f) -1f else 0f
-                if (d < bestDist) { bestDist = d; bestLine = syms; bestIdx = i }
-            }
-        }
-        val line = bestLine ?: return null
-        if (com.belowdict.app.BuildConfig.DEBUG) android.util.Log.d("BelowDictTap", "tap=($x,$y) idx=$bestIdx dist=$bestDist " + line.joinToString(" ") { "${it.s}[${it.r.left},${it.r.top},${it.r.right},${it.r.bottom}]" })
-        if (bestDist > 60) return null
-        val lineText = line.joinToString("") { it.s }
-        if (App.settings.tapCopyMode == "line") return lineText to null
-        var charIdx = 0
-        for (i in 0 until bestIdx) charIdx += line[i].s.length
+    /**
+     * Finds the OCR character under (x, y) and expands it to the longest dictionary word. The word
+     * is looked up in the whole paragraph, so a word that wraps onto the next line (or the next
+     * column to the left, for vertical text) is found in one piece.
+     */
+    private fun findWord(paras: List<Para>, x: Float, y: Float): Triple<String, String?, DeckCard?>? {
+        val h = OcrLayout.hit(paras, x, y) ?: return null
+        if (com.belowdict.app.BuildConfig.DEBUG) android.util.Log.d("BelowDictTap", "tap=($x,$y) dist=${h.dist} vertical=${h.para.vertical} idx=${h.charIdx} text=${h.para.text.replace("\n", "⏎")}")
+        if (h.dist > 60) return null
+        val lineText = h.para.text
+        val charIdx = h.charIdx
+        // "line" mode copies the whole sentence, including the parts wrapped onto other lines
+        if (App.settings.tapCopyMode == "line") return Triple(h.para.runAt(charIdx), null, null)
         val d = App.dict
         val m = d?.wordAt(lineText, charIdx)
         if (m?.entry != null) {
             val e = m.entry
             val gloss = e.senses.take(2).joinToString("; ") { it.glosses.take(2).joinToString(", ") }
-            return m.surface to "${e.word}【${e.reading}】\n$gloss"
+            // deck card uses the dictionary form (食べなかった → 食べる)
+            return Triple(m.surface, "${e.word}【${e.reading}】\n$gloss", KotobaDecks.cardFor(e))
         }
         if (m?.name != null) {
             val n = m.name
-            return m.surface to "${m.surface}【${n.readings.take(2).joinToString("、")}】\n${n.trans.take(2).joinToString("; ")}"
+            val trans = n.trans.take(2).joinToString("; ")
+            return Triple(m.surface, "${m.surface}【${n.readings.take(2).joinToString("、")}】\n$trans", DeckCard(m.surface, n.readings.take(3), trans))
         }
         // fall back to the OCR element/char run of the same script
         val c = lineText.getOrNull(charIdx) ?: return null
@@ -356,7 +358,7 @@ class ScreenTextService : AccessibilityService() {
         fun same(ch: Char) = Kana.isKanji(ch) == Kana.isKanji(c) && Kana.isKatakana(ch) == Kana.isKatakana(c) && !ch.isWhitespace()
         while (s > 0 && same(lineText[s - 1])) s--
         while (e2 < lineText.length && same(lineText[e2])) e2++
-        return lineText.substring(s, e2) to null
+        return Triple(lineText.substring(s, e2), null, null)
     }
 
     // ------------------------------------------------------------------------------------------
@@ -364,7 +366,7 @@ class ScreenTextService : AccessibilityService() {
     // ------------------------------------------------------------------------------------------
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 
-    private fun showPopup(displayId: Int, x: Float, y: Float, word: String, info: String?) {
+    private fun showPopup(displayId: Int, x: Float, y: Float, word: String, info: String?, card: DeckCard? = null) {
         hidePopup()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -374,10 +376,14 @@ class ScreenTextService : AccessibilityService() {
         box.addView(TextView(this).apply { text = word; setTextColor(Color.WHITE); textSize = 22f })
         if (info != null) box.addView(TextView(this).apply { text = info; setTextColor(0xFFCFD8DC.toInt()); textSize = 14f; maxWidth = dp(320f) })
         if (word != "…" && word != "?") box.addView(TextView(this).apply { text = "📋 copied"; setTextColor(0xFF4FD1C5.toInt()); textSize = 11f })
+        val deck = if (card != null && App.settings.tapDeckButton && KotobaDecks.isSignedIn()) KotobaDecks.activeDeck() else null
+        if (deck != null && card != null) box.addView(deckButton(deck, card))
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            // with a deck button the popup takes touches (only inside its own box; taps elsewhere still reach the tap layer)
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                (if (deck != null) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT
         )
         p.gravity = Gravity.TOP or Gravity.START
@@ -386,11 +392,66 @@ class ScreenTextService : AccessibilityService() {
         val metrics = getSystemService(DisplayManager::class.java).getDisplay(displayId)?.let { d ->
             android.util.DisplayMetrics().also { @Suppress("DEPRECATION") d.getRealMetrics(it) }
         }
-        if (metrics != null && p.y > metrics.heightPixels - dp(120f)) p.y = (y - dp(120f)).toInt().coerceAtLeast(0)
+        val h = dp(if (deck != null) 165f else 120f) // the deck button makes the popup taller
+        if (metrics != null && p.y > metrics.heightPixels - h) p.y = (y - h).toInt().coerceAtLeast(0)
         val wm = addWindow(displayId, box, p) ?: return
         popup = wm to box
         popupJob?.cancel()
-        popupJob = App.scope.launch { delay(if (word == "…") 8000 else 3500); hidePopup() }
+        schedulePopupHide(if (word == "…") 8000 else if (deck != null) 6000 else 3500)
+    }
+
+    private fun schedulePopupHide(ms: Int) {
+        popupJob?.cancel()
+        popupJob = App.scope.launch { delay(ms.toLong()); hidePopup() }
+    }
+
+    /**
+     * "＋ Add to <deck>" or "− Remove from <deck>", depending on whether the word is already in the
+     * selected Kotoba deck. Starts as "…" while the deck is checked.
+     */
+    private fun deckButton(deck: com.belowdict.app.data.KotobaDeck, card: DeckCard): TextView {
+        val accent = 0xFF4FD1C5.toInt()
+        val danger = 0xFFE57373.toInt()
+        val name = deck.name.ifBlank { deck.shortName }.let { if (it.length > 18) it.take(17) + "…" else it }
+        var inDeck: Boolean? = null
+        var busy = true
+        val btn = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            maxWidth = dp(320f)
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(6f)
+            layoutParams = lp
+        }
+        fun render(label: String? = null) {
+            btn.text = label ?: when (inDeck) {
+                true -> "−  Remove from $name"
+                false -> "＋  Add to $name"
+                null -> "…  $name"
+            }
+            val c = if (inDeck == true) danger else accent
+            btn.background = GradientDrawable().apply { cornerRadius = dp(6f).toFloat(); setColor(if (busy) 0x33FFFFFF else (c and 0x00FFFFFF) or 0x55000000); setStroke(dp(1f), c) }
+        }
+        render()
+        App.scope.launch {
+            inDeck = runCatching { KotobaDecks.contains(deck, card.question) }.getOrElse { render("⚠ ${it.message}"); busy = false; return@launch }
+            busy = false; render()
+        }
+        btn.setOnClickListener {
+            val state = inDeck ?: return@setOnClickListener
+            if (busy) return@setOnClickListener
+            busy = true; render(if (state) "…  Removing" else "…  Adding")
+            popupJob?.cancel() // keep the popup up while saving
+            App.scope.launch {
+                val r = runCatching { KotobaDecks.toggle(deck, card, state) }
+                busy = false
+                r.onSuccess { inDeck = !state; render(if (state) "✓  Removed from $name" else "✓  Added to $name") }
+                    .onFailure { render("⚠ ${it.message ?: "Couldn't reach KotobaWeb"}") }
+                schedulePopupHide(if (r.isSuccess) 1500 else 4000)
+            }
+        }
+        return btn
     }
 
     private fun hidePopup() {
